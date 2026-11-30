@@ -52,8 +52,8 @@ def appel_gemini(contents, prompt):
         return None
     client = genai.Client(api_key=api_key)
     dernier_err = ""
-    for modele in ["gemini-3-flash-preview", "gemini-3.8-flash", "gemini-2.5-flash"]:
-        for essai in range(2):
+        for modele in ["gemini-3.8-flash"]:
+        for essai in range(4):
             try:
                 res = client.models.generate_content(
                     model=modele,
@@ -64,9 +64,11 @@ def appel_gemini(contents, prompt):
             except Exception as err:
                 dernier_err = f"{modele} : {err}"
                 if "503" in str(err) or "429" in str(err):
-                    time.sleep(3)
+                    time.sleep(2)
                     continue
                 break
+
+                
     st.error(f"Détail erreur IA : {dernier_err}")
     return None
 
