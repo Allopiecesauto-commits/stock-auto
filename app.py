@@ -506,7 +506,7 @@ with t3:
         bm["Ventes_HT"] = bm["Ventes_HT"].round(2)
         bm["Ventes_TTC"] = bm["Ventes_TTC"].round(2)
 
-           st.dataframe(bm.sort_values(by="Mois", ascending=False).rename(columns={
+        st.dataframe(bm.sort_values(by="Mois", ascending=False).rename(columns={
             "Achats_HT": "Coût Achats HT (€)",
             "Ventes_HT": "CA Ventes HT (€)",
             "Ventes_TTC": "CA Ventes TTC (€)",
