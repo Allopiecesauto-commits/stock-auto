@@ -9,39 +9,44 @@ from google.genai import types
 
 st.set_page_config(page_title="Stock Auto", layout="wide")
 WEB_APP_URL = "https://google.com"
+SHEET_ID = "1H4GYOMMqA6lGpbXhbQ-HrzFJAeoBjj7TdFcq_62nirg"
 
 @st.cache_data(ttl=60)
 def load_data():
     cols_p = ["Référence", "Désignation", "Catégorie", "Prix Achat", "Prix Vente", "Quantité", "Alerte Min"]
     try:
-        res_p = requests.get(f"{WEB_APP_URL}?sheet=Pieces", timeout=15).json()
-        df_p = pd.DataFrame(res_p) if res_p else pd.DataFrame()
+        url_p = f"https://google.com{SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Pieces"
+        df_p = pd.read_csv(url_p)
     except Exception:
         df_p = pd.DataFrame()
     if df_p.empty or not all(c in df_p.columns for c in cols_p):
         df_p = pd.DataFrame(columns=cols_p)
+    else:
+        df_p = df_p[cols_p].dropna(how="all")
 
     cols_v = ["Date", "Référence", "Désignation", "Quantité", "Total Vente", "Tiers", "Paiement"]
     try:
-        res_v = requests.get(f"{WEB_APP_URL}?sheet=Ventes", timeout=15).json()
-        df_v = pd.DataFrame(res_v) if res_v else pd.DataFrame()
+        url_v = f"https://google.com{SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Ventes"
+        df_v = pd.read_csv(url_v)
     except Exception:
         df_v = pd.DataFrame()
     if df_v.empty or not all(c in df_v.columns for c in cols_v):
         df_v = pd.DataFrame(columns=cols_v)
+    else:
+        df_v = df_v[cols_v].dropna(how="all")
 
     return df_p, df_v
 
 def save_pieces(df_p):
     try:
-        requests.post(WEB_APP_URL, json={"sheet": "Pieces", "rows": df_p.to_dict(orient="records")}, timeout=15)
+        requests.post(WEB_APP_URL, json={"sheet": "Pieces", "rows": df_p.fillna("").to_dict(orient="records")}, timeout=15)
         st.cache_data.clear()
     except Exception as e:
         st.error(f"Erreur sauvegarde pièces : {e}")
 
 def save_ventes(df_v):
     try:
-        requests.post(WEB_APP_URL, json={"sheet": "Ventes", "rows": df_v.to_dict(orient="records")}, timeout=15)
+        requests.post(WEB_APP_URL, json={"sheet": "Ventes", "rows": df_v.fillna("").to_dict(orient="records")}, timeout=15)
         st.cache_data.clear()
     except Exception as e:
         st.error(f"Erreur sauvegarde ventes : {e}")
@@ -137,7 +142,7 @@ with t1:
 
             ref_id = str(row["Référence"])
             unique_key = f"{ref_id}_{idx}"
-            qte_actuelle = float(row["Quantité"]) if str(row["Quantité"]).strip() != "" else 0.0
+            qte_actuelle = float(row["Quantité"]) if pd.notna(row["Quantité"]) and str(row["Quantité"]).strip() != "" else 0.0
 
             if f"pop_act_{unique_key}" not in st.session_state:
                 st.session_state[f"pop_act_{unique_key}"] = False
@@ -146,7 +151,7 @@ with t1:
             col_r1.write(f"**{ref_id}**")
             col_r2.write(row["Désignation"])
             col_r3.write(f"{row['Prix Vente']} €")
-            col_r4.write(f"{row['Quantité']} pcs")
+            col_r4.write(f"{int(qte_actuelle)} pcs")
 
             if col_r6.button("🛠️ Gérer / Vendre", key=f"btn_act_{unique_key}", use_container_width=True):
                 st.session_state[f"pop_act_{unique_key}"] = not st.session_state[f"pop_act_{unique_key}"]
@@ -187,15 +192,15 @@ with t1:
 
                     col_pa, col_pv = st.columns(2)
                     with col_pa:
-                        edit_pa = st.number_input("Prix Achat (€) :", min_value=0.0, value=float(row["Prix Achat"]) if str(row["Prix Achat"]).strip() != "" else 0.0, step=0.5, key=f"edit_pa_{unique_key}")
+                        edit_pa = st.number_input("Prix Achat (€) :", min_value=0.0, value=float(row["Prix Achat"]) if pd.notna(row["Prix Achat"]) and str(row["Prix Achat"]).strip() != "" else 0.0, step=0.5, key=f"edit_pa_{unique_key}")
                     with col_pv:
-                        edit_pv = st.number_input("Prix Vente (€) :", min_value=0.0, value=float(row["Prix Vente"]) if str(row["Prix Vente"]).strip() != "" else 0.0, step=0.5, key=f"edit_pv_{unique_key}")
+                        edit_pv = st.number_input("Prix Vente (€) :", min_value=0.0, value=float(row["Prix Vente"]) if pd.notna(row["Prix Vente"]) and str(row["Prix Vente"]).strip() != "" else 0.0, step=0.5, key=f"edit_pv_{unique_key}")
 
                     col_q, col_s = st.columns(2)
                     with col_q:
                         edit_qte = st.number_input("Quantité :", min_value=0, value=int(qte_actuelle), step=1, key=f"edit_qte_{unique_key}")
                     with col_s:
-                        edit_seuil = st.number_input("Seuil alerte :", min_value=0, value=int(row["Alerte Min"]) if str(row["Alerte Min"]).strip() != "" else 0, step=1, key=f"edit_seuil_{unique_key}")
+                        edit_seuil = st.number_input("Seuil alerte :", min_value=0, value=int(float(row["Alerte Min"])) if pd.notna(row["Alerte Min"]) and str(row["Alerte Min"]).strip() != "" else 0, step=1, key=f"edit_seuil_{unique_key}")
 
                     if st.button("💾 Enregistrer les modifications", key=f"save_all_{unique_key}", type="primary"):
                         df_p.at[idx, "Référence"] = edit_ref.strip().upper()
@@ -222,9 +227,9 @@ with t1:
         st.info("Aucun article dans la base. Utilisez l'onglet 'Ajouter une pièce'.")
 
 with t2:
-    st.subheader("📸 Ajout rapide par Photo (1 ou plusieurs pièces)")
-    mode_photo = st.radio("Source de l'image :", ["📷 Prendre une photo", "🖼️ Choisir dans la galerie"], horizontal=True)
-    img_input = st.camera_input("Photographier le lot ou la pièce") if mode_photo == "📷 Prendre une photo" else st.file_uploader("Importer une photo", type=["jpg", "jpeg", "png", "webp"])
+    st.subheader("📸 Scanner le stock (Caméra arrière)")
+    img_input = st.file_uploader("📷 Appuyez ici pour ouvrir l'appareil photo arrière", type=["jpg", "jpeg", "png", "webp"])
+    st.components.v1.html("""<script>const inp = window.parent.document.querySelector('input[type="file"]'); if(inp){inp.setAttribute('capture', 'environment'); inp.setAttribute('accept', 'image/*');}</script>""", height=0)
     consigne_ia = st.text_input("Consigne pour l'IA (optionnel) :", placeholder="Ex : Mets toutes les références en Knecht / Convertis en Mann...")
 
     if st.button("✨ Analyser et compter les pièces", type="secondary"):
@@ -301,7 +306,7 @@ with t3:
             df_v_merged = df_v_calc.copy()
             df_v_merged["Prix Achat"] = 0.0
 
-        df_v_merged["Prix Achat"] = df_v_merged["Prix Achat"].fillna(0).astype(float)
+        df_v_merged["Prix Achat"] = pd.to_numeric(df_v_merged["Prix Achat"], errors="coerce").fillna(0)
         df_v_merged["Quantité"] = pd.to_numeric(df_v_merged["Quantité"], errors="coerce").fillna(0)
         df_v_merged["Coût Achat"] = df_v_merged["Quantité"] * df_v_merged["Prix Achat"]
         df_v_merged["Total Vente"] = pd.to_numeric(df_v_merged["Total Vente"], errors="coerce").fillna(0)
@@ -314,7 +319,7 @@ with t3:
         st.dataframe(bilans_affiche, use_container_width=True, hide_index=True)
 
         st.write("---")
-        ca_total = df_v["Total Vente"].astype(float).sum()
+        ca_total = pd.to_numeric(df_v["Total Vente"], errors="coerce").fillna(0).sum()
         m1, m2 = st.columns(2)
         m1.metric("💰 Chiffre d'Affaires Total", f"{ca_total:.2f} €")
         m2.metric("🧾 Nombre Total de Ventes", len(df_v))
@@ -328,10 +333,10 @@ with t3:
             col_h3.write(f"{row['Total Vente']} €")
             if col_h4.button("↩️ Annuler", key=f"cancel_v_{idx}"):
                 ref_annul = str(row["Référence"])
-                qte_annul = int(row["Quantité"])
+                qte_annul = int(float(row["Quantité"]))
                 for i, p_row in df_p.iterrows():
                     if str(p_row["Référence"]) == ref_annul:
-                        df_p.at[i, "Quantité"] = int(p_row["Quantité"]) + qte_annul
+                        df_p.at[i, "Quantité"] = int(float(p_row["Quantité"])) + qte_annul
                         break
                 save_pieces(df_p)
                 df_v = df_v.drop(idx)
