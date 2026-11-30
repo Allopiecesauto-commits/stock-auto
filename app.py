@@ -1,7 +1,11 @@
 from datetime import datetime
+import json
 import pandas as pd
+from PIL import Image
 import requests
 import streamlit as st
+from google import genai
+from google.genai import types
 
 st.set_page_config(page_title="Stock Auto", layout="wide")
 WEB_APP_URL = "https://google.com"
@@ -10,7 +14,7 @@ WEB_APP_URL = "https://google.com"
 def load_data():
     cols_p = ["Référence", "Désignation", "Catégorie", "Prix Achat", "Prix Vente", "Quantité", "Alerte Min"]
     try:
-        res_p = requests.get(f"{WEB_APP_URL}?sheet=Pieces", timeout=10).json()
+        res_p = requests.get(f"{WEB_APP_URL}?sheet=Pieces", timeout=15).json()
         df_p = pd.DataFrame(res_p) if res_p else pd.DataFrame()
     except Exception:
         df_p = pd.DataFrame()
@@ -19,7 +23,7 @@ def load_data():
 
     cols_v = ["Date", "Référence", "Désignation", "Quantité", "Total Vente", "Tiers", "Paiement"]
     try:
-        res_v = requests.get(f"{WEB_APP_URL}?sheet=Ventes", timeout=10).json()
+        res_v = requests.get(f"{WEB_APP_URL}?sheet=Ventes", timeout=15).json()
         df_v = pd.DataFrame(res_v) if res_v else pd.DataFrame()
     except Exception:
         df_v = pd.DataFrame()
@@ -30,22 +34,51 @@ def load_data():
 
 def save_pieces(df_p):
     try:
-        requests.post(WEB_APP_URL, json={"sheet": "Pieces", "rows": df_p.to_dict(orient="records")}, timeout=10)
+        requests.post(WEB_APP_URL, json={"sheet": "Pieces", "rows": df_p.to_dict(orient="records")}, timeout=15)
         st.cache_data.clear()
     except Exception as e:
         st.error(f"Erreur sauvegarde pièces : {e}")
 
 def save_ventes(df_v):
     try:
-        requests.post(WEB_APP_URL, json={"sheet": "Ventes", "rows": df_v.to_dict(orient="records")}, timeout=10)
+        requests.post(WEB_APP_URL, json={"sheet": "Ventes", "rows": df_v.to_dict(orient="records")}, timeout=15)
         st.cache_data.clear()
     except Exception as e:
         st.error(f"Erreur sauvegarde ventes : {e}")
+
+def analyser_lot_ia(image_file, consigne):
+    api_key = st.secrets.get("GEMINI_API_KEY", "")
+    if not api_key:
+        st.error("Clé GEMINI_API_KEY manquante dans les Secrets Streamlit.")
+        return []
+    try:
+        client = genai.Client(api_key=api_key)
+        img = Image.open(image_file)
+        prompt = f"""Tu es un magasinier expert en pièces automobiles. Analyse cette photo qui peut contenir UNE ou PLUSIEURS pièces ou boîtes différentes.
+Consigne spécifique de l'utilisateur : "{consigne if consigne else 'Aucune consigne particulière, garde les références visibles sur la photo.'}"
+Règles :
+1. Identifie CHAQUE référence distincte visible sur l'image.
+2. Compte précisément le nombre d'exemplaires (quantité) visibles pour chaque référence.
+3. Si l'utilisateur demande une marque d'équivalence (ex: Knecht, Mann, Bosch, Purflux, Valeo), convertis chaque référence vers cette marque.
+4. Réponds UNIQUEMENT avec une liste JSON strict au format suivant :
+[{{"Référence": "REF_MAJUSCULE", "Désignation": "Nom précis et marque", "Catégorie": "Catégorie (ex: Filtration, Freinage, Distribution, Allumage, Suspension, Moteur)", "Prix Achat": 0.0, "Prix Vente": 0.0, "Quantité": 1, "Alerte Min": 1}}]"""
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=[img, prompt],
+            config=types.GenerateContentConfig(response_mime_type="application/json"),
+        )
+        res = json.loads(response.text)
+        return res if isinstance(res, list) else [res]
+    except Exception as e:
+        st.error(f"Erreur IA : {e}")
+        return []
 
 df_p, df_v = load_data()
 
 if "show_alertes" not in st.session_state:
     st.session_state["show_alertes"] = False
+if "lot_ia" not in st.session_state:
+    st.session_state["lot_ia"] = pd.DataFrame()
 
 st.title("🚗 Gestion de Stock Auto")
 t1, t2, t3 = st.tabs(["📦 Stock & Ventes", "➕ Ajouter une pièce", "📈 Historique & Bilan Mensuel"])
@@ -146,7 +179,7 @@ with t1:
                             st.success("Vente enregistrée !")
                             st.rerun()
 
-                with c_p2:
+with c_p2:
                     st.markdown("### ✏️ Modifier la fiche & Stock")
                     edit_ref = st.text_input("Référence :", value=str(row["Référence"]), key=f"edit_ref_{unique_key}")
                     edit_nom = st.text_input("Désignation :", value=str(row["Désignation"]), key=f"edit_nom_{unique_key}")
@@ -177,6 +210,7 @@ with t1:
                         st.session_state[f"pop_act_{unique_key}"] = False
                         st.success("Fiche mise à jour avec succès !")
                         st.rerun()
+
                     if st.button("🗑️ Supprimer la pièce", key=f"del_{unique_key}", type="secondary"):
                         df_p = df_p[df_p.index != idx]
                         save_pieces(df_p)
@@ -189,24 +223,71 @@ with t1:
         st.info("Aucun article dans la base. Utilisez l'onglet 'Ajouter une pièce'.")
 
 with t2:
-    st.subheader("📦 Ajouter une nouvelle référence")
-    r_add = st.text_input("Référence :").strip().upper()
-    n_add = st.text_input("Désignation :").strip()
-    c_add = st.text_input("Catégorie :").strip()
-    pa_add = st.number_input("Prix d'achat (€) :", min_value=0.0, step=0.5)
-    pv_add = st.number_input("Prix de vente (€) :", min_value=0.0, step=0.5)
-    stock_add = st.number_input("Quantité initiale :", min_value=0, step=1)
-    seuil_add = st.number_input("Seuil d'alerte :", min_value=0, step=1)
+    st.subheader("📸 Ajout rapide par Photo (1 ou plusieurs pièces)")
+    mode_photo = st.radio("Source de l'image :", ["📷 Prendre une photo", "🖼️ Choisir dans la galerie"], horizontal=True)
+    img_input = st.camera_input("Photographier le lot ou la pièce") if mode_photo == "📷 Prendre une photo" else st.file_uploader("Importer une photo", type=["jpg", "jpeg", "png", "webp"])
+    consigne_ia = st.text_input("Consigne pour l'IA (optionnel) :", placeholder="Ex : Mets toutes les références en Knecht / Convertis en Mann...")
 
-    if st.button("➕ Enregistrer la pièce", type="primary"):
-        if r_add and n_add:
-            nouvelle_ligne = pd.DataFrame([[r_add, n_add, c_add, pa_add, pv_add, stock_add, seuil_add]], columns=df_p.columns)
-            df_p = pd.concat([df_p, nouvelle_ligne], ignore_index=True)
-            save_pieces(df_p)
-            st.success("Pièce ajoutée avec succès !")
-            st.rerun()
+    if st.button("✨ Analyser et compter les pièces", type="secondary"):
+        if img_input is not None:
+            with st.spinner("Analyse des références et comptage des quantités..."):
+                liste_detectee = analyser_lot_ia(img_input, consigne_ia)
+                if liste_detectee:
+                    df_detect = pd.DataFrame(liste_detectee)
+                    for col in df_p.columns:
+                        if col not in df_detect.columns:
+                            df_detect[col] = 0 if col in ["Prix Achat", "Prix Vente", "Quantité", "Alerte Min"] else ""
+                    st.session_state["lot_ia"] = df_detect[df_p.columns]
+                    st.success(f"{len(df_detect)} référence(s) détectée(s) ! Vérifiez le tableau ci-dessous avant d'enregistrer.")
         else:
-            st.error("La référence et la désignation sont obligatoires.")
+            st.warning("Veuillez d'abord prendre ou importer une photo.")
+
+    if not st.session_state["lot_ia"].empty:
+        st.markdown("### ✏️ Vérifier le lot détecté (modifiable)")
+        df_edite = st.data_editor(st.session_state["lot_ia"], num_rows="dynamic", use_container_width=True, key="editor_lot")
+        col_b1, col_b2 = st.columns(2)
+        with col_b1:
+            if st.button("➕ Tout enregistrer dans le stock", type="primary", use_container_width=True):
+                for _, new_r in df_edite.iterrows():
+                    ref_clean = str(new_r["Référence"]).strip().upper()
+                    if not ref_clean:
+                        continue
+                    qte_ajout = int(float(new_r["Quantité"])) if str(new_r["Quantité"]).strip() != "" else 1
+                    existant = df_p[df_p["Référence"].astype(str).str.upper() == ref_clean]
+                    if not existant.empty:
+                        idx_ex = existant.index
+                        df_p.at[idx_ex, "Quantité"] = int(float(df_p.at[idx_ex, "Quantité"])) + qte_ajout
+                    else:
+                        ligne = pd.DataFrame([[ref_clean, str(new_r["Désignation"]).strip(), str(new_r["Catégorie"]).strip(), float(new_r["Prix Achat"] or 0), float(new_r["Prix Vente"] or 0), qte_ajout, int(float(new_r["Alerte Min"] or 1))]], columns=df_p.columns)
+                        df_p = pd.concat([df_p, ligne], ignore_index=True)
+                save_pieces(df_p)
+                st.session_state["lot_ia"] = pd.DataFrame()
+                st.success("Toutes les pièces ont été ajoutées au stock !")
+                st.rerun()
+        with col_b2:
+            if st.button("🗑️ Annuler ce lot", use_container_width=True):
+                st.session_state["lot_ia"] = pd.DataFrame()
+                st.rerun()
+
+    st.write("---")
+    with st.expander("📝 Ou ajouter une seule pièce manuellement"):
+        r_add = st.text_input("Référence :").strip().upper()
+        n_add = st.text_input("Désignation :").strip()
+        c_add = st.text_input("Catégorie :").strip()
+        pa_add = st.number_input("Prix d'achat (€) :", min_value=0.0, step=0.5)
+        pv_add = st.number_input("Prix de vente (€) :", min_value=0.0, step=0.5)
+        stock_add = st.number_input("Quantité initiale :", min_value=0, step=1)
+        seuil_add = st.number_input("Seuil d'alerte :", min_value=0, step=1)
+
+        if st.button("➕ Enregistrer manuellement", type="primary"):
+            if r_add and n_add:
+                nouvelle_ligne = pd.DataFrame([[r_add, n_add, c_add, pa_add, pv_add, stock_add, seuil_add]], columns=df_p.columns)
+                df_p = pd.concat([df_p, nouvelle_ligne], ignore_index=True)
+                save_pieces(df_p)
+                st.success("Pièce ajoutée avec succès !")
+                st.rerun()
+            else:
+                st.error("La référence et la désignation sont obligatoires.")
 
 with t3:
     st.subheader("📊 Bilan Financier et Historique des Ventes")
@@ -261,4 +342,3 @@ with t3:
             st.write("---")
     else:
         st.info("Aucune vente enregistrée pour le moment.")
-
