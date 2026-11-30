@@ -506,7 +506,43 @@ with t3:
         bm["Ventes_HT"] = bm["Ventes_HT"].round(2)
         bm["Ventes_TTC"] = bm["Ventes_TTC"].round(2)
 
-        st.dataframe(bm.sort_values(by="Mois", ascending=False).rename(columns={
+                st.dataframe(bm.sort_values(by="Mois", ascending=False).rename(columns={
             "Achats_HT": "Coût Achats HT (€)",
             "Ventes_HT": "CA Ventes HT (€)",
             "Ventes_TTC": "CA Ventes TTC (€)",
+            "Nb": "Nb Ventes"
+        }), use_container_width=True, hide_index=True)
+
+        m1, m2, m3 = st.columns(3)
+        m1.metric("💵 CA Total HT", f"{dvm['Total Vente HT'].sum():.2f} €")
+        m2.metric("💰 CA Total TTC", f"{dvm['Total Vente TTC'].sum():.2f} €")
+        m3.metric("📈 Bénéfice Net HT", f"{(dvm['Total Vente HT'].sum() - dvm['Coût Achats HT'].sum()):.2f} €")
+
+        st.write("---")
+        mois_dispos = ["Tous les mois"] + sorted(dvc["Mois"].unique().tolist(), reverse=True)
+        mois_filtre = st.selectbox("📅 Filtrer l'historique par mois :", mois_dispos)
+        df_hist = dvc if mois_filtre == "Tous les mois" else dvc[dvc["Mois"] == mois_filtre]
+
+        for idx, row in df_hist.iloc[::-1].iterrows():
+            v_ttc = float(row["Total Vente"] or 0)
+            v_ht = v_ttc / TVA
+            q_ann = float(row["Quantité"] or 0)
+            ref_ann = str(row["Référence"]).strip().upper()
+            ch1, ch2, ch3, ch4 = st.columns([1.4, 2.5, 1.8, 1.3])
+            ch1.write(str(row["Date"]))
+            ch2.write(f"{ref_ann} - {row['Désignation']} ({int(q_ann)} pcs)")
+            ch3.write(f"{v_ht:.2f} € HT / **{v_ttc:.2f} € TTC**")
+            if ch4.button("↩️ Annuler", key=f"cv_{idx}_{ref_ann}"):
+                for i, pr in df_p.iterrows():
+                    if str(pr["Référence"]).strip().upper() == ref_ann:
+                        df_p.at[i, "Quantité"] = float(pr["Quantité"] or 0.0) + q_ann
+                        break
+                save_pieces(df_p)
+                df_v_new = df_v.drop(index=idx).reset_index(drop=True)
+                save_ventes(df_v_new)
+                st.success("Vente annulée et stock remis à jour !")
+                st.rerun()
+            st.write("---")
+    else:
+        st.info("Aucune vente enregistrée.")
+
