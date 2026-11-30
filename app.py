@@ -132,7 +132,7 @@ if "show_alertes" not in st.session_state:
 if "lot_ia" not in st.session_state:
     st.session_state["lot_ia"] = pd.DataFrame()
 
-col_h1, col_h2 = st.columns()
+col_h1, col_h2 = st.columns(2)
 col_h1.title("🚗 Stock Auto Pro")
 if col_h2.button("🔄 Actualiser"):
     st.session_state["df_p"], st.session_state["df_v"] = load_data()
