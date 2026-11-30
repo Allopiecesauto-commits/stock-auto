@@ -100,27 +100,30 @@ Réponds UNIQUEMENT en JSON : [{{"Référence": "REF", "Désignation": "Nom + Ma
         return []
 
 def estimer_prix_stock_ia(df_stock):
-    sans_prix = df_stock[pd.to_numeric(df_stock["Prix Vente"], errors="coerce").fillna(0) <= 0]
-    if sans_prix.empty:
-        st.info("Toutes vos pièces ont déjà un prix de vente !")
+    if df_stock.empty:
         return df_stock
     try:
-        liste_txt = "\n".join([f"- {r['Référence']} : {r['Désignation']} ({r['Catégorie']})" for _, r in sans_prix.head(50).iterrows()])
-        prompt = f"""Expert pièces auto France. Donne un prix de vente TTC moyen réaliste en euros en France pour chaque pièce :
+        total_maj = 0
+        for start in range(0, len(df_stock), 40):
+            lot = df_stock.iloc[start:start+40]
+            liste_txt = "\n".join([f"- ID {i} | Réf {r['Référence']} : {r['Désignation']} ({r['Catégorie']})" for i, r in lot.iterrows()])
+            prompt = f"""Expert pièces automobiles en France. Donne un prix de vente TTC moyen réaliste en euros en France pour chacune de ces pièces :
 {liste_txt}
-Réponds UNIQUEMENT en JSON : [{{"Référence": "REF_EXACTE", "Prix Vente": 15.0}}]"""
-        res = appel_gemini([], prompt)
-        if res:
-            for item in res:
-                ref_u = str(item.get("Référence", "")).strip().upper()
-                pv = float(item.get("Prix Vente", 0) or 0)
-                if pv > 0:
-                    df_stock.loc[df_stock["Référence"].astype(str).str.upper() == ref_u, "Prix Vente"] = pv
-            save_pieces(df_stock)
-            st.success(f"Prix mis à jour pour {len(res)} pièce(s) !")
+Réponds UNIQUEMENT en JSON strict : [{{"id": 0, "Prix Vente": 15.0}}]"""
+            res = appel_gemini([], prompt)
+            if res:
+                for item in res:
+                    idx_ligne = int(item.get("id", -1))
+                    pv = float(item.get("Prix Vente", 0) or 0)
+                    if idx_ligne in df_stock.index and pv > 0:
+                        df_stock.at[idx_ligne, "Prix Vente"] = round(pv, 2)
+                        total_maj += 1
+        save_pieces(df_stock)
+        st.success(f"Tous les prix ont été recalculés ({total_maj} pièces mises à jour) !")
     except Exception as e:
         st.error(f"Erreur estimation : {e}")
     return df_stock
+
 if "df_p" not in st.session_state or "df_v" not in st.session_state:
     st.session_state["df_p"], st.session_state["df_v"] = load_data()
 
@@ -163,7 +166,8 @@ with t1:
                 st.session_state["show_alertes"] = not st.session_state["show_alertes"]
                 st.rerun()
         with c_act2:
-            if st.button(f"✨ Estimer les prix à 0 € ({nb_sans_prix})", use_container_width=True):
+                if st.button(f"✨ Réestimer TOUS les prix ({len(df_p)})", use_container_width=True):
+
                 with st.spinner("Estimation des prix moyens en France..."):
                     st.session_state["df_p"] = estimer_prix_stock_ia(df_p)
                     st.rerun()
