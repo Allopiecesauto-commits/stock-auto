@@ -49,7 +49,8 @@ def appel_gemini(contents, prompt):
         st.error("Clé GEMINI_API_KEY manquante dans les Secrets Streamlit.")
         return None
     client = genai.Client(api_key=api_key)
-    for modele in ["gemini-3.8-flash", "gemini-3-flash-preview", "gemini-2.5-pro"]:
+        for modele in ["gemini-2.5-flash", "gemini-2.5-flash-lite"]:
+
         try:
             res = client.models.generate_content(
                 model=modele,
