@@ -56,7 +56,7 @@ def save_ventes(df_v):
     except Exception as e:
         st.error(f"Erreur sauvegarde ventes : {e}")
 
-def analyser_lot_ia(image_file, consigne):
+def analyser_lot_ia(image_file, consigne, df_stock):
     api_key = st.secrets.get("GEMINI_API_KEY", "")
     if not api_key:
         st.error("Clé GEMINI_API_KEY manquante dans les Secrets Streamlit.")
@@ -65,26 +65,44 @@ def analyser_lot_ia(image_file, consigne):
         client = genai.Client(api_key=api_key)
         img = Image.open(image_file)
         img.thumbnail((800, 800))
+        refs_existantes = ""
+        if not df_stock.empty:
+            lignes_ref = [f"{r['Référence']} ({r['Désignation']} - PV:{r['Prix Vente']}€)" for _, r in df_stock.head(150).iterrows()]
+            refs_existantes = "Références déjà en stock chez nous : " + ", ".join(lignes_ref)
 
-        prompt = f"""Tu es un magasinier expert en pièces automobiles. Analyse cette photo qui peut contenir UNE ou PLUSIEURS pièces ou boîtes différentes.
-Consigne spécifique de l'utilisateur : "{consigne if consigne else 'Aucune consigne particulière, garde les références visibles sur la photo.'}"
+        prompt = f"""Tu es un magasinier expert en pièces automobiles en France. Analyse cette photo qui peut contenir UNE ou PLUSIEURS pièces ou boîtes différentes.
+Consigne spécifique de l'utilisateur : "{consigne if consigne else 'Aucune consigne particulière, garde les références visibles sur la photo (ou fais correspondre avec notre stock si équivalent).'}"
+{refs_existantes}
 Règles :
-1. Identifie CHAQUE référence distincte visible sur l'image.
+1. Identifie CHAQUE référence distincte visible sur l'image (nouvelle pièce ou déjà en stock).
 2. Compte précisément le nombre d'exemplaires (quantité) visibles pour chaque référence.
-3. Si l'utilisateur demande une marque d'équivalence (ex: Knecht, Mann, Bosch, Purflux, Valeo), convertis chaque référence vers cette marque.
-4. Réponds UNIQUEMENT avec une liste JSON strict au format suivant :
-[{{"Référence": "REF_MAJUSCULE", "Désignation": "Nom précis et marque", "Catégorie": "Catégorie (ex: Filtration, Freinage, Distribution, Allumage, Suspension, Moteur)", "Prix Achat": 0.0, "Prix Vente": 0.0, "Quantité": 1, "Alerte Min": 1}}]"""
+3. Si une marque d'équivalence est demandée (ex: Knecht, Mann, Bosch, Valeo) ou si une référence équivalente existe déjà dans notre stock, utilise la référence correspondante.
+4. Indique un "Prix Vente" réaliste TTC en euros constaté en France (ou reprends exactement notre prix de vente si la référence est déjà en stock).
+5. Réponds UNIQUEMENT avec une liste JSON strict au format suivant :
+[{{"Référence": "REF_MAJUSCULE", "Désignation": "Nom précis et marque", "Catégorie": "Catégorie (ex: Filtration, Freinage, Distribution, Allumage, Suspension, Moteur, Batterie)", "Prix Achat": 0.0, "Prix Vente": 15.0, "Quantité": 1, "Alerte Min": 1}}]"""
         response = client.models.generate_content(
             model="gemini-3.8-flash",
             contents=[img, prompt],
             config=types.GenerateContentConfig(response_mime_type="application/json", thinking_config=types.ThinkingConfig(thinking_budget=0)),
-
         )
         res = json.loads(response.text)
-        return res if isinstance(res, list) else [res]
+        liste = res if isinstance(res, list) else [res]
+        if not df_stock.empty:
+            for item in liste:
+                ref_u = str(item.get("Référence", "")).strip().upper()
+                match = df_stock[df_stock["Référence"].astype(str).str.upper() == ref_u]
+                if not match.empty:
+                    row_s = match.iloc[0]
+                    item["Désignation"] = row_s["Désignation"]
+                    item["Catégorie"] = row_s["Catégorie"]
+                    item["Prix Achat"] = float(row_s["Prix Achat"] or 0)
+                    item["Prix Vente"] = float(row_s["Prix Vente"] or 0)
+                    item["Alerte Min"] = int(float(row_s["Alerte Min"] or 1))
+        return liste
     except Exception as e:
         st.error(f"Erreur IA : {e}")
         return []
+
 
 df_p, df_v = load_data()
 
@@ -242,7 +260,9 @@ with t2:
     if st.button("✨ Analyser et compter les pièces", type="secondary"):
         if img_input is not None:
             with st.spinner("Analyse des références et comptage des quantités..."):
-                liste_detectee = analyser_lot_ia(img_input, consigne_ia)
+                liste_detectee = analyser_lot_ia(img_input, consigne_ia, df_p)
+
+
                 if liste_detectee:
                     df_detect = pd.DataFrame(liste_detectee)
                     for col in df_p.columns:
@@ -266,7 +286,7 @@ with t2:
                     qte_ajout = int(float(new_r["Quantité"])) if str(new_r["Quantité"]).strip() != "" else 1
                     existant = df_p[df_p["Référence"].astype(str).str.upper() == ref_clean]
                     if not existant.empty:
-                        idx_ex = existant.index
+                        idx_ex = existant.index[0]
                         df_p.at[idx_ex, "Quantité"] = int(float(df_p.at[idx_ex, "Quantité"])) + qte_ajout
                     else:
                         ligne = pd.DataFrame([[ref_clean, str(new_r["Désignation"]).strip(), str(new_r["Catégorie"]).strip(), float(new_r["Prix Achat"] or 0), float(new_r["Prix Vente"] or 0), qte_ajout, int(float(new_r["Alerte Min"] or 1))]], columns=df_p.columns)
