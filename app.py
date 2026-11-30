@@ -74,7 +74,6 @@ def get_groq_models(groq_key):
     except Exception:
         pass
     return m_txt, m_vis
-
 def appel_ia(contents, prompt):
     groq_key = str(st.secrets.get("GROQ_API_KEY", "")).strip()
     if groq_key:
@@ -104,14 +103,42 @@ def appel_ia(contents, prompt):
                         if isinstance(val, list):
                             return val
                     return data
-                else:
-                    st.warning(f"Groq ({modele_choisi}) HTTP {r.status_code} : {r.text}")
             except Exception as eg:
                 st.warning(f"Info Groq : {eg}")
 
+    or_key = str(st.secrets.get("OPENROUTER_API_KEY", "")).strip()
+    if or_key and contents:
+        try:
+            msg_or = [{"type": "text", "text": prompt}]
+            for img_item in contents:
+                buf = BytesIO()
+                img_item.save(buf, format="JPEG", quality=85)
+                b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+                msg_or.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
+                break
+            url_or = "https://open" + "ro" + "uter.a" + "i/api/v1/chat/completions"
+            for mod_or in ["google/gemma-3-27b-it:free", "qwen/qwen2.5-vl-72b-instruct:free", "meta-llama/llama-3.2-11b-vision-instruct:free"]:
+                ro = requests.post(
+                    url_or,
+                    headers={"Authorization": f"Bearer {or_key}", "Content-Type": "application/json"},
+                    json={"model": mod_or, "messages": [{"role": "user", "content": msg_or}], "temperature": 0.2},
+                    timeout=25,
+                )
+                if ro.status_code == 200:
+                    txt = next(iter(ro.json().get("choices", [])), {}).get("message", {}).get("content", "")
+                    txt = txt.replace("```json", "").replace("```", "").strip()
+                    data = json.loads(txt)
+                    if isinstance(data, dict) and len(data) == 1:
+                        val = next(iter(data.values()))
+                        if isinstance(val, list):
+                            return val
+                    return data
+        except Exception as eo:
+            st.warning(f"Info OpenRouter : {eo}")
+
     api_key = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
     if not api_key:
-        st.error("Clé GROQ_API_KEY ou GEMINI_API_KEY manquante.")
+        st.error("Clé GROQ_API_KEY, OPENROUTER_API_KEY ou GEMINI_API_KEY manquante.")
         return None
     client = genai.Client(api_key=api_key)
     dernier_err = ""
@@ -216,7 +243,6 @@ Réponds UNIQUEMENT en JSON strict : {{"tarifs": [{{"id": 0, "Prix Achat": 10.0,
     except Exception as e:
         st.error(f"Erreur estimation : {e}")
     return df_stock
-
 if "df_p" not in st.session_state or "df_v" not in st.session_state:
     st.session_state["df_p"], st.session_state["df_v"] = load_data()
 
@@ -235,6 +261,7 @@ if col_h2.button("🔄 Actualiser"):
     st.rerun()
 
 t1, t2, t3 = st.tabs(["📦 Stock & Ventes", "➕ Ajouter / Scanner", "📈 Bilan & Historique"])
+
 with t1:
     if not df_p.empty:
         qte_s = pd.to_numeric(df_p["Quantité"], errors="coerce").fillna(0)
@@ -510,39 +537,3 @@ with t3:
             "Achats_HT": "Coût Achats HT (€)",
             "Ventes_HT": "CA Ventes HT (€)",
             "Ventes_TTC": "CA Ventes TTC (€)",
-            "Nb": "Nb Ventes"
-        }), use_container_width=True, hide_index=True)
-
-        m1, m2, m3 = st.columns(3)
-        m1.metric("💵 CA Total HT", f"{dvm['Total Vente HT'].sum():.2f} €")
-        m2.metric("💰 CA Total TTC", f"{dvm['Total Vente TTC'].sum():.2f} €")
-        m3.metric("📈 Bénéfice Net HT", f"{(dvm['Total Vente HT'].sum() - dvm['Coût Achats HT'].sum()):.2f} €")
-
-        st.write("---")
-        mois_dispos = ["Tous les mois"] + sorted(dvc["Mois"].unique().tolist(), reverse=True)
-        mois_filtre = st.selectbox("📅 Filtrer l'historique par mois :", mois_dispos)
-        df_hist = dvc if mois_filtre == "Tous les mois" else dvc[dvc["Mois"] == mois_filtre]
-
-        for idx, row in df_hist.iloc[::-1].iterrows():
-            v_ttc = float(row["Total Vente"] or 0)
-            v_ht = v_ttc / TVA
-            q_ann = float(row["Quantité"] or 0)
-            ref_ann = str(row["Référence"]).strip().upper()
-            ch1, ch2, ch3, ch4 = st.columns([1.4, 2.5, 1.8, 1.3])
-            ch1.write(str(row["Date"]))
-            ch2.write(f"{ref_ann} - {row['Désignation']} ({int(q_ann)} pcs)")
-            ch3.write(f"{v_ht:.2f} € HT / **{v_ttc:.2f} € TTC**")
-            if ch4.button("↩️ Annuler", key=f"cv_{idx}_{ref_ann}"):
-                for i, pr in df_p.iterrows():
-                    if str(pr["Référence"]).strip().upper() == ref_ann:
-                        df_p.at[i, "Quantité"] = float(pr["Quantité"] or 0.0) + q_ann
-                        break
-                save_pieces(df_p)
-                df_v_new = df_v.drop(index=idx).reset_index(drop=True)
-                save_ventes(df_v_new)
-                st.success("Vente annulée et stock remis à jour !")
-                st.rerun()
-            st.write("---")
-    else:
-        st.info("Aucune vente enregistrée.")
-
