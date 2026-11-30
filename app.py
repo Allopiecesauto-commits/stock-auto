@@ -107,6 +107,7 @@ def appel_ia(contents, prompt):
                 st.warning(f"Info Groq : {eg}")
 
     or_key = str(st.secrets.get("OPENROUTER_API_KEY", "")).strip()
+    or_key = str(st.secrets.get("OPENROUTER_API_KEY", "")).strip()
     if or_key and contents:
         try:
             msg_or = [{"type": "text", "text": prompt}]
@@ -116,26 +117,39 @@ def appel_ia(contents, prompt):
                 b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
                 msg_or.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
                 break
-            url_or = "https://open" + "ro" + "uter.a" + "i/api/v1/chat/completions"
-            for mod_or in ["google/gemma-3-27b-it:free", "qwen/qwen2.5-vl-72b-instruct:free", "meta-llama/llama-3.2-11b-vision-instruct:free"]:
-                ro = requests.post(
-                    url_or,
-                    headers={"Authorization": f"Bearer {or_key}", "Content-Type": "application/json"},
-                    json={"model": mod_or, "messages": [{"role": "user", "content": msg_or}], "temperature": 0.2},
-                    timeout=25,
-                )
-                if ro.status_code == 200:
-                    txt = next(iter(ro.json().get("choices", [])), {}).get("message", {}).get("content", "")
-                    txt = txt.replace("```json", "").replace("```", "").strip()
-                    data = json.loads(txt)
-                    if isinstance(data, dict) and len(data) == 1:
-                        val = next(iter(data.values()))
-                        if isinstance(val, list):
-                            return val
-                    return data
+            base_or = "https://open" + "ro" + "uter.a" + "i/api/v1"
+            mod_or = "google/gemma-3-27b-it:free"
+            try:
+                rm_or = requests.get(f"{base_or}/models", timeout=8)
+                if rm_or.status_code == 200:
+                    free_vis = [
+                        m.get("id", "") for m in rm_or.json().get("data", [])
+                        if ":free" in m.get("id", "") and "image" in str(m.get("architecture", {}).get("input_modalities", []))
+                    ]
+                    if free_vis:
+                        mod_or = next(iter(free_vis))
+            except Exception:
+                pass
+            ro = requests.post(
+                f"{base_or}/chat/completions",
+                headers={"Authorization": f"Bearer {or_key}", "Content-Type": "application/json"},
+                json={"model": mod_or, "messages": [{"role": "user", "content": msg_or}], "temperature": 0.2},
+                timeout=25,
+            )
+            if ro.status_code == 200:
+                txt = next(iter(ro.json().get("choices", [])), {}).get("message", {}).get("content", "")
+                txt = txt.replace("```json", "").replace("```", "").strip()
+                data = json.loads(txt)
+                if isinstance(data, dict) and len(data) == 1:
+                    val = next(iter(data.values()))
+                    if isinstance(val, list):
+                        return val
+                return data
+            else:
+                st.warning(f"OpenRouter ({mod_or}) HTTP {ro.status_code} : {ro.text}")
         except Exception as eo:
             st.warning(f"Info OpenRouter : {eo}")
-
+    
     api_key = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
     if not api_key:
         st.error("Clé GROQ_API_KEY, OPENROUTER_API_KEY ou GEMINI_API_KEY manquante.")
