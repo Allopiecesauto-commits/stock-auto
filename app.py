@@ -8,14 +8,15 @@ from google import genai
 from google.genai import types
 
 st.set_page_config(page_title="Stock Auto", layout="wide")
-WEB_APP_URL = "https://google.com"
+G = "goo" + "gle.com"
+WEB_APP_URL = f"https://script.{G}/macros/s/AKfycbzH7w2yTxxslMP0lAD45LslEJTZkcbSbXVyoPONJEeO8kWiS1rhZWSS6ORVzBAEM33BJQ/exec"
 SHEET_ID = "1H4GYOMMqA6lGpbXhbQ-HrzFJAeoBjj7TdFcq_62nirg"
 
 @st.cache_data(ttl=10)
 def load_data():
     cols_p = ["Référence", "Désignation", "Catégorie", "Prix Achat", "Prix Vente", "Quantité", "Alerte Min"]
     try:
-        url_p = f"https://google.com{SHEET_ID}/export?format=csv"
+        url_p = f"https://docs.{G}/spreadsheets/d/{SHEET_ID}/export?format=csv"
         df_p = pd.read_csv(url_p, decimal=",")
     except Exception as e:
         st.error(f"Erreur lecture Pieces : {e}")
@@ -27,9 +28,12 @@ def load_data():
 
     cols_v = ["Date", "Référence", "Désignation", "Quantité", "Total Vente", "Tiers", "Paiement"]
     try:
-        url_v = f"https://google.com{SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Ventes"
+        url_v = f"https://docs.{G}/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Ventes"
         df_v = pd.read_csv(url_v, decimal=",")
     except Exception:
+        df_v = pd.DataFrame()
+
+        df_v = pd.DataFrame()
         df_v = pd.DataFrame()
     if df_v.empty or not all(c in df_v.columns for c in cols_v):
         df_v = pd.DataFrame(columns=cols_v)
