@@ -64,7 +64,7 @@ def analyser_lot_ia(image_file, consigne):
     try:
         client = genai.Client(api_key=api_key)
         img = Image.open(image_file)
-        img.thumbnail((1024, 1024))
+        img.thumbnail((800, 800))
 
         prompt = f"""Tu es un magasinier expert en pièces automobiles. Analyse cette photo qui peut contenir UNE ou PLUSIEURS pièces ou boîtes différentes.
 Consigne spécifique de l'utilisateur : "{consigne if consigne else 'Aucune consigne particulière, garde les références visibles sur la photo.'}"
@@ -77,7 +77,8 @@ Règles :
         response = client.models.generate_content(
             model="gemini-3.8-flash",
             contents=[img, prompt],
-            config=types.GenerateContentConfig(response_mime_type="application/json"),
+            config=types.GenerateContentConfig(response_mime_type="application/json", thinking_config=types.ThinkingConfig(thinking_budget=0)),
+
         )
         res = json.loads(response.text)
         return res if isinstance(res, list) else [res]
