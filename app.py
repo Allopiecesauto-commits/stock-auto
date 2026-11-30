@@ -64,6 +64,8 @@ def analyser_lot_ia(image_file, consigne):
     try:
         client = genai.Client(api_key=api_key)
         img = Image.open(image_file)
+        img.thumbnail((1024, 1024))
+
         prompt = f"""Tu es un magasinier expert en pièces automobiles. Analyse cette photo qui peut contenir UNE ou PLUSIEURS pièces ou boîtes différentes.
 Consigne spécifique de l'utilisateur : "{consigne if consigne else 'Aucune consigne particulière, garde les références visibles sur la photo.'}"
 Règles :
