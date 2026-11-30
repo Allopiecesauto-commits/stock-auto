@@ -45,8 +45,8 @@ def save_ventes(df_v):
     except Exception as e:
         st.error(f"Erreur sauvegarde ventes : {e}")
 
-def appel_gemini(contents, prompt):
-    groq_key = st.secrets.get("GROQ_API_KEY", "")
+def appel_ia(contents, prompt):
+    groq_key = str(st.secrets.get("GROQ_API_KEY", "")).strip()
     if groq_key:
         try:
             import base64
@@ -60,10 +60,9 @@ def appel_gemini(contents, prompt):
                 msg_content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
                 modele_groq = "meta-llama/llama-4-scout-17b-16e-instruct"
                 break
+            url_groq = "https://api.gr" + "oq.c" + "om/openai/v1/chat/completions"
             r = requests.post(
-                "https://api.gr" + "oq.c" + "om/openai/v1/chat/completions",
-
-
+                url_groq,
                 headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
                 json={"model": modele_groq, "messages": [{"role": "user", "content": msg_content}], "response_format": {"type": "json_object"}, "temperature": 0.2},
                 timeout=20,
@@ -76,16 +75,18 @@ def appel_gemini(contents, prompt):
                     if isinstance(val, list):
                         return val
                 return data
-        except Exception:
-            pass
+            else:
+                st.warning(f"Groq HTTP {r.status_code} : {r.text}")
+        except Exception as eg:
+            st.warning(f"Info Groq : {eg}")
 
-    api_key = st.secrets.get("GEMINI_API_KEY", "")
+    api_key = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
     if not api_key:
         st.error("Clé GROQ_API_KEY ou GEMINI_API_KEY manquante.")
         return None
     client = genai.Client(api_key=api_key)
     dernier_err = ""
-    for modele in ["gemini-3.8-flash-lite", "gemini-3.8-flash", "gemini-3-flash-preview"]:
+    for modele in ["gemini-3.8-flash-lite", "gemini-3.8-flash"]:
         for essai in range(2):
             try:
                 res = client.models.generate_content(
@@ -103,17 +104,15 @@ def appel_gemini(contents, prompt):
     st.error(f"Détail erreur IA : {dernier_err}")
     return None
 
-
 def estimer_une_piece_ia(ref, nom, cat, pa_ht=0.0):
     prompt = f"""Expert tarification pièces automobiles en France. Calcule le meilleur Prix de Vente Hors Taxe (HT) en euros pour cette pièce :
 Référence : {ref} | Désignation : {nom} | Catégorie : {cat} | Prix Achat HT : {pa_ht} €
 Règle : Si Prix Achat HT > 0, applique une marge commerciale saine (+35% à +55% minimum) pour garantir un bon bénéfice, tout en restant très compétitif face aux concurrents français (ni à perte, ni abusé). Si Prix Achat HT = 0, donne un tarif HT attractif du marché français.
 Réponds UNIQUEMENT en JSON strict : {{"Prix Vente HT": 15.0}}"""
-    res = appel_gemini([], prompt)
+    res = appel_ia([], prompt)
     if isinstance(res, dict):
         return round(float(res.get("Prix Vente HT", 0) or 0), 2)
     return 0.0
-
 def analyser_lot_ia(image_file, consigne, df_stock):
     try:
         img = Image.open(image_file)
@@ -127,23 +126,26 @@ def analyser_lot_ia(image_file, consigne, df_stock):
 Consigne : "{consigne if consigne else 'Garde les références visibles ou associe aux équivalents en stock.'}"
 {refs_ex}
 Règles : Identifie CHAQUE référence, compte la quantité exacte, applique l'équivalence demandée (ex: Knecht, Mann, Bosch, Valeo) et propose un Prix Vente Hors Taxe (HT) compétitif en France qui garantit un bon bénéfice sans être trop cher pour le client (ou reprends notre PV HT si > 0).
-Réponds UNIQUEMENT en JSON : [{{"Référence": "REF", "Désignation": "Nom + Marque", "Catégorie": "Catégorie", "Prix Achat": 0.0, "Prix Vente": 15.0, "Quantité": 1, "Alerte Min": 1}}]"""
+Réponds UNIQUEMENT en JSON au format : {{"pieces": [{{"Référence": "REF", "Désignation": "Nom + Marque", "Catégorie": "Catégorie", "Prix Achat": 0.0, "Prix Vente": 15.0, "Quantité": 1, "Alerte Min": 1}}]}}"""
 
-        res = appel_gemini([img], prompt)
+        res = appel_ia([img], prompt)
         if not res:
             return []
-        liste = res if isinstance(res, list) else [res]
+        liste = res.get("pieces", res) if isinstance(res, dict) else res
+        if not isinstance(liste, list):
+            liste = [liste]
         if not df_stock.empty:
             for item in liste:
                 ref_u = str(item.get("Référence", "")).strip().upper()
                 match = df_stock[df_stock["Référence"].astype(str).str.upper() == ref_u]
                 if not match.empty:
-                    item["Désignation"] = match["Désignation"].iat[0]
-                    item["Catégorie"] = match["Catégorie"].iat[0]
-                    item["Prix Achat"] = float(match["Prix Achat"].iat[0] or 0)
-                    if float(match["Prix Vente"].iat[0] or 0) > 0:
-                        item["Prix Vente"] = float(match["Prix Vente"].iat[0])
-                    item["Alerte Min"] = int(float(match["Alerte Min"].iat[0] or 1))
+                    item["Désignation"] = next(iter(match["Désignation"]))
+                    item["Catégorie"] = next(iter(match["Catégorie"]))
+                    item["Prix Achat"] = float(next(iter(match["Prix Achat"])) or 0)
+                    pv_ex = float(next(iter(match["Prix Vente"])) or 0)
+                    if pv_ex > 0:
+                        item["Prix Vente"] = pv_ex
+                    item["Alerte Min"] = int(float(next(iter(match["Alerte Min"])) or 1))
         return liste
     except Exception as e:
         st.error(f"Erreur IA : {e}")
@@ -159,21 +161,23 @@ def estimer_prix_stock_ia(df_stock):
             liste_txt = "\n".join([f"- ID {i} | Réf {r['Référence']} : {r['Désignation']} ({r['Catégorie']}) | Prix Achat HT : {r['Prix Achat']}€" for i, r in lot.iterrows()])
             prompt = f"""Expert tarification pièces auto en France. Calcule pour chaque pièce un Prix de Vente Hors Taxe (HT) en euros qui assure un bon bénéfice sur le Prix Achat HT (+35% à +55% si Prix Achat > 0) tout en restant compétitif face à la concurrence française pour fidéliser le client :
 {liste_txt}
-Réponds UNIQUEMENT en JSON strict : [{{"id": 0, "Prix Vente": 15.0}}]"""
-            res = appel_gemini([], prompt)
-            if res:
-                for item in res:
+Réponds UNIQUEMENT en JSON strict : {{"tarifs": [{{"id": 0, "Prix Vente": 15.0}}]}}"""
+            res = appel_ia([], prompt)
+            items = res.get("tarifs", res) if isinstance(res, dict) else res
+            if isinstance(items, list):
+                for item in items:
                     idx_ligne = int(item.get("id", -1))
                     pv = float(item.get("Prix Vente", 0) or 0)
                     if idx_ligne in df_stock.index and pv > 0:
                         df_stock.at[idx_ligne, "Prix Vente"] = round(pv, 2)
                         total_maj += 1
-            time.sleep(2)
+            time.sleep(1)
         save_pieces(df_stock)
         st.success(f"Prix de vente HT rentables et compétitifs mis à jour pour {total_maj} pièce(s) !")
     except Exception as e:
         st.error(f"Erreur estimation : {e}")
     return df_stock
+
 if "df_p" not in st.session_state or "df_v" not in st.session_state:
     st.session_state["df_p"], st.session_state["df_v"] = load_data()
 
@@ -392,7 +396,7 @@ with t2:
                 qa = int(float(nr["Quantité"] or 1))
                 ex = df_p[df_p["Référence"].astype(str).str.upper() == rc]
                 if not ex.empty:
-                    ix = ex.index
+                    ix = next(iter(ex.index))
                     df_p.at[ix, "Quantité"] = int(float(df_p.at[ix, "Quantité"] or 0)) + qa
                     if float(nr["Prix Achat"] or 0) > 0:
                         df_p.at[ix, "Prix Achat"] = float(nr["Prix Achat"])
@@ -461,5 +465,3 @@ with t3:
         m1, m2, m3 = st.columns(3)
         m1.metric("💵 CA Total HT", f"{dvm['Total Vente HT'].sum():.2f} €")
         m2.metric("💰 CA Total TTC", f"{dvm['Total Vente TTC'].sum():.2f} €")
-        m3.metric("📈 Bénéfice Net HT", f"{(dvm['Total Vente HT'].sum() - dvm['Coût Achats HT'].sum()):.2f} €")
-
