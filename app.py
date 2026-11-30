@@ -12,19 +12,17 @@ G = "goo" + "gle.com"
 WEB_APP_URL = f"https://script.{G}/macros/s/AKfycbzH7w2yTxxslMP0lAD45LslEJTZkcbSbXVyoPONJEeO8kWiS1rhZWSS6ORVzBAEM33BJQ/exec"
 SHEET_ID = "1H4GYOMMqA6lGpbXhbQ-HrzFJAeoBjj7TdFcq_62nirg"
 
-@st.cache_data(ttl=10)
-def load_data():
+def load_data_from_sheets():
     cols_p = ["Référence", "Désignation", "Catégorie", "Prix Achat", "Prix Vente", "Quantité", "Alerte Min"]
     try:
         url_p = f"https://docs.{G}/spreadsheets/d/{SHEET_ID}/export?format=csv"
         df_p = pd.read_csv(url_p, decimal=",")
-    except Exception as e:
-        st.error(f"Erreur lecture Pieces : {e}")
+    except Exception:
         df_p = pd.DataFrame()
     if df_p.empty or not all(c in df_p.columns for c in cols_p):
         df_p = pd.DataFrame(columns=cols_p)
     else:
-        df_p = df_p[cols_p].dropna(how="all")
+        df_p = df_p[cols_p].dropna(how="all").reset_index(drop=True)
 
     cols_v = ["Date", "Référence", "Désignation", "Quantité", "Total Vente", "Tiers", "Paiement"]
     try:
@@ -32,27 +30,24 @@ def load_data():
         df_v = pd.read_csv(url_v, decimal=",")
     except Exception:
         df_v = pd.DataFrame()
-
-        df_v = pd.DataFrame()
-        df_v = pd.DataFrame()
     if df_v.empty or not all(c in df_v.columns for c in cols_v):
         df_v = pd.DataFrame(columns=cols_v)
     else:
-        df_v = df_v[cols_v].dropna(how="all")
+        df_v = df_v[cols_v].dropna(how="all").reset_index(drop=True)
 
     return df_p, df_v
 
 def save_pieces(df_p):
+    st.session_state["df_p"] = df_p.reset_index(drop=True)
     try:
-        requests.post(WEB_APP_URL, json={"sheet": "Pieces", "rows": df_p.fillna("").to_dict(orient="records")}, timeout=15)
-        st.cache_data.clear()
+        requests.post(WEB_APP_URL, json={"sheet": "Pieces", "rows": st.session_state["df_p"].fillna("").to_dict(orient="records")}, timeout=12)
     except Exception as e:
         st.error(f"Erreur sauvegarde pièces : {e}")
 
 def save_ventes(df_v):
+    st.session_state["df_v"] = df_v.reset_index(drop=True)
     try:
-        requests.post(WEB_APP_URL, json={"sheet": "Ventes", "rows": df_v.fillna("").to_dict(orient="records")}, timeout=15)
-        st.cache_data.clear()
+        requests.post(WEB_APP_URL, json={"sheet": "Ventes", "rows": st.session_state["df_v"].fillna("").to_dict(orient="records")}, timeout=12)
     except Exception as e:
         st.error(f"Erreur sauvegarde ventes : {e}")
 
@@ -64,27 +59,40 @@ def analyser_lot_ia(image_file, consigne, df_stock):
     try:
         client = genai.Client(api_key=api_key)
         img = Image.open(image_file)
-        img.thumbnail((800, 800))
+        img.thumbnail((768, 768))
         refs_existantes = ""
         if not df_stock.empty:
             lignes_ref = [f"{r['Référence']} ({r['Désignation']} - PV:{r['Prix Vente']}€)" for _, r in df_stock.head(150).iterrows()]
-            refs_existantes = "Références déjà en stock chez nous : " + ", ".join(lignes_ref)
+            refs_existantes = "Références déjà en stock : " + ", ".join(lignes_ref)
 
-        prompt = f"""Tu es un magasinier expert en pièces automobiles en France. Analyse cette photo qui peut contenir UNE ou PLUSIEURS pièces ou boîtes différentes.
-Consigne spécifique de l'utilisateur : "{consigne if consigne else 'Aucune consigne particulière, garde les références visibles sur la photo (ou fais correspondre avec notre stock si équivalent).'}"
+        prompt = f"""Tu es un magasinier expert en pièces automobiles en France. Analyse cette photo contenant UNE ou PLUSIEURS pièces.
+Consigne utilisateur : "{consigne if consigne else 'Garde les références visibles ou associe aux équivalents en stock.'}"
 {refs_existantes}
 Règles :
-1. Identifie CHAQUE référence distincte visible sur l'image (nouvelle pièce ou déjà en stock).
-2. Compte précisément le nombre d'exemplaires (quantité) visibles pour chaque référence.
-3. Si une marque d'équivalence est demandée (ex: Knecht, Mann, Bosch, Valeo) ou si une référence équivalente existe déjà dans notre stock, utilise la référence correspondante.
-4. Indique un "Prix Vente" réaliste TTC en euros constaté en France (ou reprends exactement notre prix de vente si la référence est déjà en stock).
-5. Réponds UNIQUEMENT avec une liste JSON strict au format suivant :
-[{{"Référence": "REF_MAJUSCULE", "Désignation": "Nom précis et marque", "Catégorie": "Catégorie (ex: Filtration, Freinage, Distribution, Allumage, Suspension, Moteur, Batterie)", "Prix Achat": 0.0, "Prix Vente": 15.0, "Quantité": 1, "Alerte Min": 1}}]"""
-        response = client.models.generate_content(
-            model="gemini-3.8-flash",
-            contents=[img, prompt],
-            config=types.GenerateContentConfig(response_mime_type="application/json", thinking_config=types.ThinkingConfig(thinking_budget=0)),
-        )
+1. Identifie CHAQUE référence distincte sur l'image (nouvelle pièce ou déjà en stock).
+2. Compte précisément le nombre d'exemplaires (quantité) pour chaque référence.
+3. Si une marque d'équivalence est demandée (ex: Knecht, Mann, Bosch, Valeo) ou existe déjà dans notre stock, utilise cette référence.
+4. Indique un "Prix Vente" réaliste TTC en euros en France (ou reprends notre prix de vente si déjà en stock).
+5. Réponds UNIQUEMENT avec une liste JSON strict :
+[{{"Référence": "REF_MAJUSCULE", "Désignation": "Nom précis et marque", "Catégorie": "Catégorie", "Prix Achat": 0.0, "Prix Vente": 15.0, "Quantité": 1, "Alerte Min": 1}}]"""
+
+        response = None
+        for modele in ["gemini-3.8-flash", "gemini-3-flash-preview", "gemini-2.5-pro"]:
+            try:
+                response = client.models.generate_content(
+                    model=modele,
+                    contents=[img, prompt],
+                    config=types.GenerateContentConfig(response_mime_type="application/json", thinking_config=types.ThinkingConfig(thinking_budget=0)),
+                )
+                break
+            except Exception as err_m:
+                if "503" in str(err_m) or "404" in str(err_m):
+                    continue
+                raise err_m
+        if response is None:
+            st.error("Serveurs IA saturés, réessayez dans 10 secondes.")
+            return []
+
         res = json.loads(response.text)
         liste = res if isinstance(res, list) else [res]
         if not df_stock.empty:
@@ -92,26 +100,34 @@ Règles :
                 ref_u = str(item.get("Référence", "")).strip().upper()
                 match = df_stock[df_stock["Référence"].astype(str).str.upper() == ref_u]
                 if not match.empty:
-                    row_s = match.iloc[0]
-                    item["Désignation"] = row_s["Désignation"]
-                    item["Catégorie"] = row_s["Catégorie"]
-                    item["Prix Achat"] = float(row_s["Prix Achat"] or 0)
-                    item["Prix Vente"] = float(row_s["Prix Vente"] or 0)
-                    item["Alerte Min"] = int(float(row_s["Alerte Min"] or 1))
+                    item["Désignation"] = match["Désignation"].iat[0]
+                    item["Catégorie"] = match["Catégorie"].iat[0]
+                    item["Prix Achat"] = float(match["Prix Achat"].iat[0] or 0)
+                    if float(match["Prix Vente"].iat[0] or 0) > 0:
+                        item["Prix Vente"] = float(match["Prix Vente"].iat[0])
+                    item["Alerte Min"] = int(float(match["Alerte Min"].iat[0] or 1))
         return liste
     except Exception as e:
         st.error(f"Erreur IA : {e}")
         return []
 
+if "df_p" not in st.session_state or "df_v" not in st.session_state:
+    st.session_state["df_p"], st.session_state["df_v"] = load_data_from_sheets()
 
-df_p, df_v = load_data()
+df_p = st.session_state["df_p"]
+df_v = st.session_state["df_v"]
 
 if "show_alertes" not in st.session_state:
     st.session_state["show_alertes"] = False
 if "lot_ia" not in st.session_state:
     st.session_state["lot_ia"] = pd.DataFrame()
 
-st.title("🚗 Gestion de Stock Auto")
+col_t1, col_t2 = st.columns([4, 1])
+col_t1.title("🚗 Gestion de Stock Auto")
+if col_t2.button("🔄 Actualiser"):
+    st.session_state["df_p"], st.session_state["df_v"] = load_data_from_sheets()
+    st.rerun()
+
 t1, t2, t3 = st.tabs(["📦 Stock & Ventes", "➕ Ajouter une pièce", "📈 Historique & Bilan Mensuel"])
 with t1:
     st.subheader("📋 Liste du stock et Actions en direct")
@@ -196,12 +212,9 @@ with t1:
                         if qte_actuelle < q_vendu:
                             st.error("Stock insuffisant !")
                         else:
-                            for i, p_row in df_p.iterrows():
-                                if str(p_row["Référence"]) == ref_id:
-                                    df_p.at[i, "Quantité"] = float(p_row["Quantité"]) - q_vendu
-                                    break
+                            df_p.at[idx, "Quantité"] = qte_actuelle - q_vendu
                             save_pieces(df_p)
-                            tot_v = float(row["Prix Vente"]) * float(q_vendu)
+                            tot_v = float(row["Prix Vente"] or 0) * float(q_vendu)
                             nouvel_hist = pd.DataFrame([[datetime.now().strftime("%Y-%m-%d"), ref_id, row["Désignation"], int(q_vendu), float(tot_v), str(q_client), str(q_paye)]], columns=df_v.columns)
                             df_v = pd.concat([df_v, nouvel_hist], ignore_index=True)
                             save_ventes(df_v)
@@ -252,17 +265,14 @@ with t1:
     else:
         st.info("Aucun article dans la base. Utilisez l'onglet 'Ajouter une pièce'.")
 with t2:
-    st.subheader("📸 Scanner le stock (Caméra arrière)")
-    img_input = st.file_uploader("📷 Appuyez ici pour ouvrir l'appareil photo arrière", type=["jpg", "jpeg", "png", "webp"])
-    st.components.v1.html("""<script>const inp = window.parent.document.querySelector('input[type="file"]'); if(inp){inp.setAttribute('capture', 'environment'); inp.setAttribute('accept', 'image/*');}</script>""", height=0)
-    consigne_ia = st.text_input("Consigne pour l'IA (optionnel) :", placeholder="Ex : Mets toutes les références en Knecht / Convertis en Mann...")
+    st.subheader("📸 Scanner le stock (1 ou plusieurs pièces)")
+    img_input = st.file_uploader("📷 Appuyez sur Upload puis choisissez Appareil photo ou Galerie", type=["jpg", "jpeg", "png", "webp"])
+    consigne_ia = st.text_input("Consigne pour l'IA (optionnel) :", placeholder="Ex : Mets toutes les références en Knecht / Convertis en Valeo...")
 
     if st.button("✨ Analyser et compter les pièces", type="secondary"):
         if img_input is not None:
-            with st.spinner("Analyse des références et comptage des quantités..."):
+            with st.spinner("Analyse rapide en cours..."):
                 liste_detectee = analyser_lot_ia(img_input, consigne_ia, df_p)
-
-
                 if liste_detectee:
                     df_detect = pd.DataFrame(liste_detectee)
                     for col in df_p.columns:
@@ -287,13 +297,17 @@ with t2:
                     existant = df_p[df_p["Référence"].astype(str).str.upper() == ref_clean]
                     if not existant.empty:
                         idx_ex = existant.index[0]
-                        df_p.at[idx_ex, "Quantité"] = int(float(df_p.at[idx_ex, "Quantité"])) + qte_ajout
+                        df_p.at[idx_ex, "Quantité"] = int(float(df_p.at[idx_ex, "Quantité"] or 0)) + qte_ajout
+                        if float(new_r["Prix Achat"] or 0) > 0:
+                            df_p.at[idx_ex, "Prix Achat"] = float(new_r["Prix Achat"])
+                        if float(new_r["Prix Vente"] or 0) > 0:
+                            df_p.at[idx_ex, "Prix Vente"] = float(new_r["Prix Vente"])
                     else:
                         ligne = pd.DataFrame([[ref_clean, str(new_r["Désignation"]).strip(), str(new_r["Catégorie"]).strip(), float(new_r["Prix Achat"] or 0), float(new_r["Prix Vente"] or 0), qte_ajout, int(float(new_r["Alerte Min"] or 1))]], columns=df_p.columns)
                         df_p = pd.concat([df_p, ligne], ignore_index=True)
                 save_pieces(df_p)
                 st.session_state["lot_ia"] = pd.DataFrame()
-                st.success("Toutes les pièces ont été ajoutées au stock !")
+                st.success("Stock mis à jour avec succès !")
                 st.rerun()
         with col_b2:
             if st.button("🗑️ Annuler ce lot", use_container_width=True):
@@ -363,7 +377,7 @@ with t3:
                 qte_annul = int(float(row["Quantité"]))
                 for i, p_row in df_p.iterrows():
                     if str(p_row["Référence"]) == ref_annul:
-                        df_p.at[i, "Quantité"] = int(float(p_row["Quantité"])) + qte_annul
+                        df_p.at[i, "Quantité"] = int(float(p_row["Quantité"] or 0)) + qte_annul
                         break
                 save_pieces(df_p)
                 df_v = df_v.drop(idx)
