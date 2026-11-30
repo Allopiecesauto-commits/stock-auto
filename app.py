@@ -52,7 +52,7 @@ def appel_gemini(contents, prompt):
         return None
     client = genai.Client(api_key=api_key)
     dernier_err = ""
-        for modele in ["gemini-3.8-flash"]:
+    for modele in ["gemini-3.8-flash"]:
         for essai in range(4):
             try:
                 res = client.models.generate_content(
