@@ -49,21 +49,26 @@ def appel_gemini(contents, prompt):
         st.error("Clé GEMINI_API_KEY manquante dans les Secrets Streamlit.")
         return None
     client = genai.Client(api_key=api_key)
-    for modele in ["gemini-2.5-flash", "gemini-2.5-flash-lite"]:
+        import time
+    dernier_err = ""
+    for modele in ["gemini-3-flash-preview", "gemini-3.8-flash", "gemini-2.5-flash"]:
+        for essai in range(2):
+            try:
+                res = client.models.generate_content(
+                    model=modele,
+                    contents=contents + [prompt],
+                    config=types.GenerateContentConfig(response_mime_type="application/json"),
+                )
+                return json.loads(res.text)
+            except Exception as err:
+                dernier_err = f"{modele} : {err}"
+                if "503" in str(err) or "429" in str(err):
+                    time.sleep(3)
+                    continue
+                break
+        st.error(f"Détail erreur IA : {dernier_err}")
+        return None
 
-        try:
-            res = client.models.generate_content(
-                model=modele,
-                contents=contents + [prompt],
-                config=types.GenerateContentConfig(response_mime_type="application/json", thinking_config=types.ThinkingConfig(thinking_budget=0)),
-            )
-            return json.loads(res.text)
-        except Exception as err:
-            if "503" in str(err) or "404" in str(err):
-                continue
-            raise err
-    st.error("Serveurs IA saturés, réessayez dans 10 secondes.")
-    return None
 
 def analyser_lot_ia(image_file, consigne, df_stock):
     try:
