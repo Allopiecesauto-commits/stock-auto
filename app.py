@@ -11,13 +11,14 @@ st.set_page_config(page_title="Stock Auto", layout="wide")
 WEB_APP_URL = "https://google.com"
 SHEET_ID = "1H4GYOMMqA6lGpbXhbQ-HrzFJAeoBjj7TdFcq_62nirg"
 
-@st.cache_data(ttl=60)
+@st.cache_data(ttl=10)
 def load_data():
     cols_p = ["Référence", "Désignation", "Catégorie", "Prix Achat", "Prix Vente", "Quantité", "Alerte Min"]
     try:
-        url_p = f"https://google.com{SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Pieces"
-        df_p = pd.read_csv(url_p)
-    except Exception:
+        url_p = f"https://google.com{SHEET_ID}/export?format=csv"
+        df_p = pd.read_csv(url_p, decimal=",")
+    except Exception as e:
+        st.error(f"Erreur lecture Pieces : {e}")
         df_p = pd.DataFrame()
     if df_p.empty or not all(c in df_p.columns for c in cols_p):
         df_p = pd.DataFrame(columns=cols_p)
@@ -27,7 +28,7 @@ def load_data():
     cols_v = ["Date", "Référence", "Désignation", "Quantité", "Total Vente", "Tiers", "Paiement"]
     try:
         url_v = f"https://google.com{SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Ventes"
-        df_v = pd.read_csv(url_v)
+        df_v = pd.read_csv(url_v, decimal=",")
     except Exception:
         df_v = pd.DataFrame()
     if df_v.empty or not all(c in df_v.columns for c in cols_v):
@@ -87,7 +88,6 @@ if "lot_ia" not in st.session_state:
 
 st.title("🚗 Gestion de Stock Auto")
 t1, t2, t3 = st.tabs(["📦 Stock & Ventes", "➕ Ajouter une pièce", "📈 Historique & Bilan Mensuel"])
-
 with t1:
     st.subheader("📋 Liste du stock et Actions en direct")
     if not df_p.empty:
@@ -183,6 +183,7 @@ with t1:
                             st.session_state[f"pop_act_{unique_key}"] = False
                             st.success("Vente enregistrée !")
                             st.rerun()
+
                 with c_p2:
                     st.markdown("### ✏️ Modifier la fiche & Stock")
                     edit_ref = st.text_input("Référence :", value=str(row["Référence"]), key=f"edit_ref_{unique_key}")
@@ -225,7 +226,6 @@ with t1:
             st.write("---")
     else:
         st.info("Aucun article dans la base. Utilisez l'onglet 'Ajouter une pièce'.")
-
 with t2:
     st.subheader("📸 Scanner le stock (Caméra arrière)")
     img_input = st.file_uploader("📷 Appuyez ici pour ouvrir l'appareil photo arrière", type=["jpg", "jpeg", "png", "webp"])
@@ -259,7 +259,7 @@ with t2:
                     qte_ajout = int(float(new_r["Quantité"])) if str(new_r["Quantité"]).strip() != "" else 1
                     existant = df_p[df_p["Référence"].astype(str).str.upper() == ref_clean]
                     if not existant.empty:
-                        idx_ex = existant.index[0]
+                        idx_ex = existant.index
                         df_p.at[idx_ex, "Quantité"] = int(float(df_p.at[idx_ex, "Quantité"])) + qte_ajout
                     else:
                         ligne = pd.DataFrame([[ref_clean, str(new_r["Désignation"]).strip(), str(new_r["Catégorie"]).strip(), float(new_r["Prix Achat"] or 0), float(new_r["Prix Vente"] or 0), qte_ajout, int(float(new_r["Alerte Min"] or 1))]], columns=df_p.columns)
