@@ -46,14 +46,47 @@ def save_ventes(df_v):
         st.error(f"Erreur sauvegarde ventes : {e}")
 
 def appel_gemini(contents, prompt):
+    groq_key = st.secrets.get("GROQ_API_KEY", "")
+    if groq_key:
+        try:
+            import base64
+            from io import BytesIO
+            msg_content = [{"type": "text", "text": prompt}]
+            modele_groq = "llama-3.3-70b-versatile"
+            for img_item in contents:
+                buf = BytesIO()
+                img_item.save(buf, format="JPEG", quality=85)
+                b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+                msg_content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
+                modele_groq = "meta-llama/llama-4-scout-17b-16e-instruct"
+                break
+            r = requests.post(
+                "https://api.gr" + "oq.c" + "om/openai/v1/chat/completions",
+
+
+                headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
+                json={"model": modele_groq, "messages": [{"role": "user", "content": msg_content}], "response_format": {"type": "json_object"}, "temperature": 0.2},
+                timeout=20,
+            )
+            if r.status_code == 200:
+                txt = next(iter(r.json().get("choices", [])), {}).get("message", {}).get("content", "")
+                data = json.loads(txt)
+                if isinstance(data, dict) and len(data) == 1:
+                    val = next(iter(data.values()))
+                    if isinstance(val, list):
+                        return val
+                return data
+        except Exception:
+            pass
+
     api_key = st.secrets.get("GEMINI_API_KEY", "")
     if not api_key:
-        st.error("Clé GEMINI_API_KEY manquante dans les Secrets Streamlit.")
+        st.error("Clé GROQ_API_KEY ou GEMINI_API_KEY manquante.")
         return None
     client = genai.Client(api_key=api_key)
     dernier_err = ""
-    for modele in ["gemini-3.8-flash"]:
-        for essai in range(4):
+    for modele in ["gemini-3.8-flash-lite", "gemini-3.8-flash", "gemini-3-flash-preview"]:
+        for essai in range(2):
             try:
                 res = client.models.generate_content(
                     model=modele,
@@ -67,10 +100,9 @@ def appel_gemini(contents, prompt):
                     time.sleep(2)
                     continue
                 break
-
-                
     st.error(f"Détail erreur IA : {dernier_err}")
     return None
+
 
 def estimer_une_piece_ia(ref, nom, cat, pa_ht=0.0):
     prompt = f"""Expert tarification pièces automobiles en France. Calcule le meilleur Prix de Vente Hors Taxe (HT) en euros pour cette pièce :
