@@ -14,6 +14,12 @@ WEB_APP_URL = f"https://script.{G}/macros/s/AKfycbzH7w2yTxxslMP0lAD45LslEJTZkcbS
 SHEET_ID = "1H4GYOMMqA6lGpbXhbQ-HrzFJAeoBjj7TdFcq_62nirg"
 TVA = 1.20
 
+def clean_numeric_cols(df, cols):
+    for c in cols:
+        if c in df.columns:
+            df[c] = pd.to_numeric(df[c].astype(str).str.replace(",", "."), errors="coerce").fillna(0.0).astype(float)
+    return df
+
 def load_data():
     cols_p = ["Référence", "Désignation", "Catégorie", "Prix Achat", "Prix Vente", "Quantité", "Alerte Min"]
     try:
@@ -21,6 +27,7 @@ def load_data():
         df_p = df_p[cols_p].dropna(how="all").reset_index(drop=True)
     except Exception:
         df_p = pd.DataFrame(columns=cols_p)
+    df_p = clean_numeric_cols(df_p, ["Prix Achat", "Prix Vente", "Quantité", "Alerte Min"])
 
     cols_v = ["Date", "Référence", "Désignation", "Quantité", "Total Vente", "Tiers", "Paiement"]
     try:
@@ -28,20 +35,23 @@ def load_data():
         df_v = df_v[cols_v].dropna(how="all").reset_index(drop=True)
     except Exception:
         df_v = pd.DataFrame(columns=cols_v)
+    df_v = clean_numeric_cols(df_v, ["Quantité", "Total Vente"])
 
     return df_p, df_v
 
 def save_pieces(df_p):
-    st.session_state["df_p"] = df_p.reset_index(drop=True)
+    df_p = clean_numeric_cols(df_p, ["Prix Achat", "Prix Vente", "Quantité", "Alerte Min"]).reset_index(drop=True)
+    st.session_state["df_p"] = df_p
     try:
-        requests.post(WEB_APP_URL, json={"sheet": "Pieces", "rows": st.session_state["df_p"].fillna("").to_dict(orient="records")}, timeout=12)
+        requests.post(WEB_APP_URL, json={"sheet": "Pieces", "rows": df_p.fillna("").to_dict(orient="records")}, timeout=12)
     except Exception as e:
         st.error(f"Erreur sauvegarde pièces : {e}")
 
 def save_ventes(df_v):
-    st.session_state["df_v"] = df_v.reset_index(drop=True)
+    df_v = clean_numeric_cols(df_v, ["Quantité", "Total Vente"]).reset_index(drop=True)
+    st.session_state["df_v"] = df_v
     try:
-        requests.post(WEB_APP_URL, json={"sheet": "Ventes", "rows": st.session_state["df_v"].fillna("").to_dict(orient="records")}, timeout=12)
+        requests.post(WEB_APP_URL, json={"sheet": "Ventes", "rows": df_v.fillna("").to_dict(orient="records")}, timeout=12)
     except Exception as e:
         st.error(f"Erreur sauvegarde ventes : {e}")
 
@@ -114,14 +124,17 @@ def appel_ia(contents, prompt):
     return None
 
 def estimer_une_piece_ia(ref, nom, cat, pa_ht=0.0):
-    prompt = f"""Expert tarification pièces automobiles en France. Calcule le meilleur Prix de Vente Hors Taxe (HT) en euros pour cette pièce :
-Référence : {ref} | Désignation : {nom} | Catégorie : {cat} | Prix Achat HT : {pa_ht} €
-Règle : Si Prix Achat HT > 0, applique une marge commerciale saine (+35% à +55% minimum) pour garantir un bon bénéfice, tout en restant très compétitif face aux concurrents français (ni à perte, ni abusé). Si Prix Achat HT = 0, donne un tarif HT attractif du marché français.
-Réponds UNIQUEMENT en JSON strict : {{"Prix Vente HT": 15.0}}"""
+    prompt = f"""Expert tarification pièces automobiles en France. Calcule pour cette pièce :
+1) "Prix Achat HT" : prix d'achat grossiste/fournisseur Hors Taxe (HT) réaliste en euros en France (si Prix Achat actuel > 0, garde-le ou ajuste-le légèrement).
+2) "Prix Vente HT" : prix de vente Hors Taxe (HT) en euros qui assure un bon bénéfice (+35% à +55% sur le Prix Achat HT) tout en restant compétitif face aux concurrents français pour que le client achète chez nous.
+Pièce : Référence {ref} | Désignation {nom} | Catégorie {cat} | Prix Achat HT actuel : {pa_ht} €
+Réponds UNIQUEMENT en JSON strict : {{"Prix Achat HT": 10.0, "Prix Vente HT": 15.0}}"""
     res = appel_ia([], prompt)
     if isinstance(res, dict):
-        return round(float(res.get("Prix Vente HT", 0) or 0), 2)
-    return 0.0
+        pa_est = round(float(res.get("Prix Achat HT", 0) or 0), 2)
+        pv_est = round(float(res.get("Prix Vente HT", 0) or 0), 2)
+        return pa_est, pv_est
+    return 0.0, 0.0
 def analyser_lot_ia(image_file, consigne, df_stock):
     try:
         img = Image.open(image_file)
@@ -134,8 +147,8 @@ def analyser_lot_ia(image_file, consigne, df_stock):
         prompt = f"""Magasinier expert pièces auto en France. Analyse cette photo (1 ou plusieurs pièces).
 Consigne : "{consigne if consigne else 'Garde les références visibles ou associe aux équivalents en stock.'}"
 {refs_ex}
-Règles : Identifie CHAQUE référence, compte la quantité exacte, applique l'équivalence demandée (ex: Knecht, Mann, Bosch, Valeo) et propose un Prix Vente Hors Taxe (HT) compétitif en France qui garantit un bon bénéfice sans être trop cher pour le client (ou reprends notre PV HT si > 0).
-Réponds UNIQUEMENT en JSON au format : {{"pieces": [{{"Référence": "REF", "Désignation": "Nom + Marque", "Catégorie": "Catégorie", "Prix Achat": 0.0, "Prix Vente": 15.0, "Quantité": 1, "Alerte Min": 1}}]}}"""
+Règles : Identifie CHAQUE référence, compte la quantité exacte, applique l'équivalence demandée (ex: Knecht, Mann, Bosch, Valeo) et estime un "Prix Achat" grossiste HT réaliste ainsi qu'un "Prix Vente" HT compétitif en France qui garantit un bon bénéfice sans être trop cher pour le client (ou reprends nos prix si > 0).
+Réponds UNIQUEMENT en JSON au format : {{"pieces": [{{"Référence": "REF", "Désignation": "Nom + Marque", "Catégorie": "Catégorie", "Prix Achat": 10.0, "Prix Vente": 15.0, "Quantité": 1, "Alerte Min": 1}}]}}"""
 
         res = appel_ia([img], prompt)
         if not res:
@@ -150,7 +163,9 @@ Réponds UNIQUEMENT en JSON au format : {{"pieces": [{{"Référence": "REF", "D�
                 if not match.empty:
                     item["Désignation"] = next(iter(match["Désignation"]))
                     item["Catégorie"] = next(iter(match["Catégorie"]))
-                    item["Prix Achat"] = float(next(iter(match["Prix Achat"])) or 0)
+                    pa_ex = float(next(iter(match["Prix Achat"])) or 0)
+                    if pa_ex > 0:
+                        item["Prix Achat"] = pa_ex
                     pv_ex = float(next(iter(match["Prix Vente"])) or 0)
                     if pv_ex > 0:
                         item["Prix Vente"] = pv_ex
@@ -165,24 +180,29 @@ def estimer_prix_stock_ia(df_stock):
         return df_stock
     try:
         total_maj = 0
-        for start in range(0, len(df_stock), 90):
-            lot = df_stock.iloc[start:start+90]
+        for start in range(0, len(df_stock), 80):
+            lot = df_stock.iloc[start:start+80]
             liste_txt = "\n".join([f"- ID {i} | Réf {r['Référence']} : {r['Désignation']} ({r['Catégorie']}) | Prix Achat HT : {r['Prix Achat']}€" for i, r in lot.iterrows()])
-            prompt = f"""Expert tarification pièces auto en France. Calcule pour chaque pièce un Prix de Vente Hors Taxe (HT) en euros qui assure un bon bénéfice sur le Prix Achat HT (+35% à +55% si Prix Achat > 0) tout en restant compétitif face à la concurrence française pour fidéliser le client :
+            prompt = f"""Expert tarification pièces auto en France. Calcule pour chaque pièce :
+1) "Prix Achat" : prix d'achat fournisseur Hors Taxe (HT) réaliste en France (si Prix Achat HT actuel > 0, garde-le).
+2) "Prix Vente" : prix de vente Hors Taxe (HT) assurant un bon bénéfice (+35% à +55% sur le Prix Achat) tout en restant compétitif face aux concurrents français.
 {liste_txt}
-Réponds UNIQUEMENT en JSON strict : {{"tarifs": [{{"id": 0, "Prix Vente": 15.0}}]}}"""
+Réponds UNIQUEMENT en JSON strict : {{"tarifs": [{{"id": 0, "Prix Achat": 10.0, "Prix Vente": 15.0}}]}}"""
             res = appel_ia([], prompt)
             items = res.get("tarifs", res) if isinstance(res, dict) else res
             if isinstance(items, list):
                 for item in items:
                     idx_ligne = int(item.get("id", -1))
+                    pa = float(item.get("Prix Achat", 0) or 0)
                     pv = float(item.get("Prix Vente", 0) or 0)
                     if idx_ligne in df_stock.index and pv > 0:
+                        if pa > 0 and float(df_stock.at[idx_ligne, "Prix Achat"] or 0) <= 0:
+                            df_stock.at[idx_ligne, "Prix Achat"] = round(pa, 2)
                         df_stock.at[idx_ligne, "Prix Vente"] = round(pv, 2)
                         total_maj += 1
             time.sleep(1)
         save_pieces(df_stock)
-        st.success(f"Prix de vente HT rentables et compétitifs mis à jour pour {total_maj} pièce(s) !")
+        st.success(f"Prix Achat & Vente HT mis à jour pour {total_maj} pièce(s) !")
     except Exception as e:
         st.error(f"Erreur estimation : {e}")
     return df_stock
@@ -231,7 +251,7 @@ with t1:
                 st.rerun()
         with c_act2:
             if st.button(f"✨ Réestimer TOUS les prix HT ({len(df_p)})", use_container_width=True):
-                with st.spinner("Calcul des prix HT rentables et compétitifs..."):
+                with st.spinner("Calcul des prix Achat & Vente HT..."):
                     st.session_state["df_p"] = estimer_prix_stock_ia(df_p)
                     st.rerun()
 
@@ -239,7 +259,7 @@ with t1:
             if not alertes.empty:
                 st.warning(f"⚠️ {nb_alertes} pièce(s) sous le seuil d'alerte :")
                 for _, a_row in alertes.sort_values(by=["Catégorie", "Référence"]).iterrows():
-                    st.markdown(f"- 🔴 **[{a_row['Catégorie']}] {a_row['Référence']}** ({a_row['Désignation']}) : **{a_row['Quantité']}** pcs (Seuil : {a_row['Alerte Min']})")
+                    st.markdown(f"- 🔴 **[{a_row['Catégorie']}] {a_row['Référence']}** ({a_row['Désignation']}) : **{int(a_row['Quantité'])}** pcs (Seuil : {int(a_row['Alerte Min'])})")
             else:
                 st.success("✅ Aucune alerte de stock !")
             st.write("---")
@@ -280,9 +300,9 @@ with t1:
 
             ref_id = str(row["Référence"])
             ukey = f"{ref_id}_{idx}"
-            qte_act = float(row["Quantité"]) if pd.notna(row["Quantité"]) and str(row["Quantité"]).strip() != "" else 0.0
-            pa_act = float(row["Prix Achat"]) if pd.notna(row["Prix Achat"]) and str(row["Prix Achat"]).strip() != "" else 0.0
-            pv_ht = float(row["Prix Vente"]) if pd.notna(row["Prix Vente"]) and str(row["Prix Vente"]).strip() != "" else 0.0
+            qte_act = float(row["Quantité"] or 0.0)
+            pa_act = float(row["Prix Achat"] or 0.0)
+            pv_ht = float(row["Prix Vente"] or 0.0)
             pv_ttc = round(pv_ht * TVA, 2)
 
             if f"pop_{ukey}" not in st.session_state:
@@ -299,9 +319,9 @@ with t1:
             b_col1, b_col2 = c7.columns(2)
             if b_col1.button("-1", key=f"q1_{ukey}", help="Vente rapide 1 pièce TTC"):
                 if qte_act >= 1:
-                    df_p.at[idx, "Quantité"] = qte_act - 1
+                    df_p.at[idx, "Quantité"] = qte_act - 1.0
                     save_pieces(df_p)
-                    nh = pd.DataFrame([[datetime.now().strftime("%Y-%m-%d"), ref_id, row["Désignation"], 1, pv_ttc, "Client comptoir", "💵 Espèces"]], columns=df_v.columns)
+                    nh = pd.DataFrame([[datetime.now().strftime("%Y-%m-%d"), ref_id, row["Désignation"], 1.0, pv_ttc, "Client comptoir", "💵 Espèces"]], columns=df_v.columns)
                     df_v = pd.concat([df_v, nh], ignore_index=True)
                     save_ventes(df_v)
                     st.rerun()
@@ -309,7 +329,6 @@ with t1:
                     st.error("Stock épuisé !")
 
             if b_col2.button("🛠️", key=f"btn_{ukey}", help="Gérer / Estimer / Vendre"):
-                st.session_state[f"pop_{ukey}"] = not st.session_state[f"pop_{ukey}"]
             if st.session_state.get(f"pop_{ukey}", False):
                 st.write("")
                 cp1, cp2 = st.columns(2)
@@ -323,9 +342,9 @@ with t1:
                         if qte_act < q_ven:
                             st.error("Stock insuffisant !")
                         else:
-                            df_p.at[idx, "Quantité"] = qte_act - q_ven
+                            df_p.at[idx, "Quantité"] = float(qte_act - q_ven)
                             save_pieces(df_p)
-                            nh = pd.DataFrame([[datetime.now().strftime("%Y-%m-%d"), ref_id, row["Désignation"], int(q_ven), round(pv_ttc * float(q_ven), 2), str(q_cli), str(q_pay)]], columns=df_v.columns)
+                            nh = pd.DataFrame([[datetime.now().strftime("%Y-%m-%d"), ref_id, row["Désignation"], float(q_ven), round(pv_ttc * float(q_ven), 2), str(q_cli), str(q_pay)]], columns=df_v.columns)
                             df_v = pd.concat([df_v, nh], ignore_index=True)
                             save_ventes(df_v)
                             st.session_state[f"pop_{ukey}"] = False
@@ -333,21 +352,23 @@ with t1:
 
                 with cp2:
                     st.markdown("#### ✏️ Modifier & Estimer la fiche (HT)")
-                    if st.button("✨ Estimer ce prix HT avec l'IA", key=f"est1_{ukey}", use_container_width=True):
-                        with st.spinner("Calcul du prix HT rentable et compétitif..."):
-                            nouveau_pv_ht = estimer_une_piece_ia(ref_id, str(row["Désignation"]), str(row["Catégorie"]), pa_act)
-                            if nouveau_pv_ht > 0:
-                                df_p.at[idx, "Prix Vente"] = nouveau_pv_ht
+                    if st.button("✨ Estimer Achat & Vente HT (IA)", key=f"est1_{ukey}", use_container_width=True):
+                        with st.spinner("Calcul des prix Achat & Vente HT..."):
+                            pa_est, pv_est = estimer_une_piece_ia(ref_id, str(row["Désignation"]), str(row["Catégorie"]), pa_act)
+                            if pv_est > 0:
+                                if pa_est > 0:
+                                    df_p.at[idx, "Prix Achat"] = float(pa_est)
+                                df_p.at[idx, "Prix Vente"] = float(pv_est)
                                 save_pieces(df_p)
-                                st.success(f"Nouveau prix : {nouveau_pv_ht:.2f} € HT ({nouveau_pv_ht * TVA:.2f} € TTC)")
+                                st.success(f"Achat : {pa_est:.2f} € HT | Vente : {pv_est:.2f} € HT ({pv_est * TVA:.2f} € TTC)")
                                 st.rerun()
 
                     e_ref = st.text_input("Référence :", value=ref_id, key=f"er_{ukey}")
                     e_nom = st.text_input("Désignation :", value=str(row["Désignation"]), key=f"en_{ukey}")
                     e_cat = st.text_input("Catégorie :", value="" if row["Catégorie"] == "Sans catégorie" else str(row["Catégorie"]), key=f"ec_{ukey}")
                     cpa, cpv = st.columns(2)
-                    e_pa = cpa.number_input("Prix Achat HT (€) :", min_value=0.0, value=pa_act, step=0.5, key=f"epa_{ukey}")
-                    e_pv = cpv.number_input("Prix Vente HT (€) :", min_value=0.0, value=pv_ht, step=0.5, key=f"epv_{ukey}")
+                    e_pa = cpa.number_input("Prix Achat HT (€) :", min_value=0.0, value=float(pa_act), step=0.5, key=f"epa_{ukey}")
+                    e_pv = cpv.number_input("Prix Vente HT (€) :", min_value=0.0, value=float(pv_ht), step=0.5, key=f"epv_{ukey}")
                     st.caption(f"Équivalent Prix Vente TTC (TVA 20 %) : **{e_pv * TVA:.2f} €**")
                     cq, cs = st.columns(2)
                     e_qte = cq.number_input("Quantité :", min_value=0, value=int(qte_act), step=1, key=f"eq_{ukey}")
@@ -357,10 +378,10 @@ with t1:
                         df_p.at[idx, "Référence"] = e_ref.strip().upper()
                         df_p.at[idx, "Désignation"] = e_nom.strip()
                         df_p.at[idx, "Catégorie"] = e_cat.strip()
-                        df_p.at[idx, "Prix Achat"] = e_pa
-                        df_p.at[idx, "Prix Vente"] = e_pv
-                        df_p.at[idx, "Quantité"] = e_qte
-                        df_p.at[idx, "Alerte Min"] = e_seuil
+                        df_p.at[idx, "Prix Achat"] = float(e_pa)
+                        df_p.at[idx, "Prix Vente"] = float(e_pv)
+                        df_p.at[idx, "Quantité"] = float(e_qte)
+                        df_p.at[idx, "Alerte Min"] = float(e_seuil)
                         save_pieces(df_p)
                         st.session_state[f"pop_{ukey}"] = False
                         st.rerun()
@@ -387,7 +408,7 @@ with t2:
                     dfd = pd.DataFrame(det)
                     for col in df_p.columns:
                         if col not in dfd.columns:
-                            dfd[col] = 0 if col in ["Prix Achat", "Prix Vente", "Quantité", "Alerte Min"] else ""
+                            dfd[col] = 0.0 if col in ["Prix Achat", "Prix Vente", "Quantité", "Alerte Min"] else ""
                     st.session_state["lot_ia"] = dfd[df_p.columns]
                     st.success(f"{len(dfd)} référence(s) détectée(s) ! (Prix indiqués en HT)")
         else:
@@ -402,17 +423,17 @@ with t2:
                 rc = str(nr["Référence"]).strip().upper()
                 if not rc:
                     continue
-                qa = int(float(nr["Quantité"] or 1))
-                ex = df_p[df_p["Référence"].astype(str).str.upper() == rc]
+                qa = float(nr["Quantité"] or 1.0)
+                ex = df_p[df_p["Référence"].astype(str).str.strip().str.upper() == rc]
                 if not ex.empty:
                     ix = next(iter(ex.index))
-                    df_p.at[ix, "Quantité"] = int(float(df_p.at[ix, "Quantité"] or 0)) + qa
+                    df_p.at[ix, "Quantité"] = float(df_p.at[ix, "Quantité"] or 0.0) + qa
                     if float(nr["Prix Achat"] or 0) > 0:
                         df_p.at[ix, "Prix Achat"] = float(nr["Prix Achat"])
                     if float(nr["Prix Vente"] or 0) > 0:
                         df_p.at[ix, "Prix Vente"] = float(nr["Prix Vente"])
                 else:
-                    nl = pd.DataFrame([[rc, str(nr["Désignation"]).strip(), str(nr["Catégorie"]).strip(), float(nr["Prix Achat"] or 0), float(nr["Prix Vente"] or 0), qa, int(float(nr["Alerte Min"] or 1))]], columns=df_p.columns)
+                    nl = pd.DataFrame([[rc, str(nr["Désignation"]).strip(), str(nr["Catégorie"]).strip(), float(nr["Prix Achat"] or 0), float(nr["Prix Vente"] or 0), qa, float(nr["Alerte Min"] or 1)]], columns=df_p.columns)
                     df_p = pd.concat([df_p, nl], ignore_index=True)
             save_pieces(df_p)
             st.session_state["lot_ia"] = pd.DataFrame()
@@ -433,7 +454,7 @@ with t2:
         sea = st.number_input("Seuil alerte :", min_value=0, step=1)
         if st.button("➕ Enregistrer", type="primary"):
             if ra and na:
-                df_p = pd.concat([df_p, pd.DataFrame([[ra, na, ca, paa, pva, sa, sea]], columns=df_p.columns)], ignore_index=True)
+                df_p = pd.concat([df_p, pd.DataFrame([[ra, na, ca, float(paa), float(pva), float(sa), float(sea)]], columns=df_p.columns)], ignore_index=True)
                 save_pieces(df_p)
                 st.success("Pièce ajoutée !")
                 st.rerun()
@@ -472,5 +493,3 @@ with t3:
         }), use_container_width=True, hide_index=True)
 
         m1, m2, m3 = st.columns(3)
-        m1.metric("💵 CA Total HT", f"{dvm['Total Vente HT'].sum():.2f} €")
-        m2.metric("💰 CA Total TTC", f"{dvm['Total Vente TTC'].sum():.2f} €")
