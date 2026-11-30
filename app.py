@@ -178,8 +178,7 @@ with t1:
                             st.session_state[f"pop_act_{unique_key}"] = False
                             st.success("Vente enregistrée !")
                             st.rerun()
-
-with c_p2:
+                with c_p2:
                     st.markdown("### ✏️ Modifier la fiche & Stock")
                     edit_ref = st.text_input("Référence :", value=str(row["Référence"]), key=f"edit_ref_{unique_key}")
                     edit_nom = st.text_input("Désignation :", value=str(row["Désignation"]), key=f"edit_nom_{unique_key}")
@@ -255,7 +254,7 @@ with t2:
                     qte_ajout = int(float(new_r["Quantité"])) if str(new_r["Quantité"]).strip() != "" else 1
                     existant = df_p[df_p["Référence"].astype(str).str.upper() == ref_clean]
                     if not existant.empty:
-                        idx_ex = existant.index
+                        idx_ex = existant.index[0]
                         df_p.at[idx_ex, "Quantité"] = int(float(df_p.at[idx_ex, "Quantité"])) + qte_ajout
                     else:
                         ligne = pd.DataFrame([[ref_clean, str(new_r["Désignation"]).strip(), str(new_r["Catégorie"]).strip(), float(new_r["Prix Achat"] or 0), float(new_r["Prix Vente"] or 0), qte_ajout, int(float(new_r["Alerte Min"] or 1))]], columns=df_p.columns)
