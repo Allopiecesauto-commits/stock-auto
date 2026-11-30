@@ -329,6 +329,8 @@ with t1:
                     st.error("Stock épuisé !")
 
             if b_col2.button("🛠️", key=f"btn_{ukey}", help="Gérer / Estimer / Vendre"):
+                st.session_state[f"pop_{ukey}"] = not st.session_state[f"pop_{ukey}"]
+
             if st.session_state.get(f"pop_{ukey}", False):
                 st.write("")
                 cp1, cp2 = st.columns(2)
