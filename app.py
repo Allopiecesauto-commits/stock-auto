@@ -1,4 +1,6 @@
 from datetime import datetime
+import base64
+from io import BytesIO
 import json
 import time
 import pandas as pd
@@ -55,49 +57,57 @@ def save_ventes(df_v):
     except Exception as e:
         st.error(f"Erreur sauvegarde ventes : {e}")
 
+@st.cache_data(ttl=3600)
+def get_groq_models(groq_key):
+    base_groq = "https://api.gr" + "oq.c" + "om/openai/v1"
+    m_txt = ""
+    m_vis = ""
+    try:
+        rm = requests.get(f"{base_groq}/models", headers={"Authorization": f"Bearer {groq_key}"}, timeout=8)
+        if rm.status_code == 200:
+            ids = [m.get("id", "") for m in rm.json().get("data", []) if "whisper" not in m.get("id", "").lower() and "guard" not in m.get("id", "").lower() and "tts" not in m.get("id", "").lower()]
+            vis = [x for x in ids if "vision" in x.lower() or "scout" in x.lower() or "maverick" in x.lower() or "vl" in x.lower() or "llava" in x.lower()]
+            if vis:
+                m_vis = next(iter(vis))
+            if ids:
+                m_txt = next((x for x in ids if "70b" in x.lower() or "llama" in x.lower() or "qwen" in x.lower() or "gpt" in x.lower()), next(iter(ids)))
+    except Exception:
+        pass
+    return m_txt, m_vis
+
 def appel_ia(contents, prompt):
     groq_key = str(st.secrets.get("GROQ_API_KEY", "")).strip()
     if groq_key:
-        try:
-            import base64
-            from io import BytesIO
-            msg_content = [{"type": "text", "text": prompt}]
-            base_groq = "https://api.gr" + "oq.c" + "om/openai/v1"
-            modele_groq = "meta-llama/llama-4-scout-17b-16e-instruct"
-            if not contents:
-                try:
-                    rm = requests.get(f"{base_groq}/models", headers={"Authorization": f"Bearer {groq_key}"}, timeout=8)
-                    if rm.status_code == 200:
-                        ids = [m.get("id", "") for m in rm.json().get("data", []) if "whisper" not in m.get("id", "").lower() and "guard" not in m.get("id", "").lower()]
-                        if ids:
-                            modele_groq = next((x for x in ids if "llama" in x.lower() or "gpt" in x.lower() or "qwen" in x.lower()), next(iter(ids)))
-                except Exception:
-                    pass
-            for img_item in contents:
-                buf = BytesIO()
-                img_item.save(buf, format="JPEG", quality=85)
-                b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
-                msg_content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
-                break
-            url_groq = f"{base_groq}/chat/completions"
-            r = requests.post(
-                url_groq,
-                headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
-                json={"model": modele_groq, "messages": [{"role": "user", "content": msg_content}], "response_format": {"type": "json_object"}, "temperature": 0.2},
-                timeout=20,
-            )
-            if r.status_code == 200:
-                txt = next(iter(r.json().get("choices", [])), {}).get("message", {}).get("content", "")
-                data = json.loads(txt)
-                if isinstance(data, dict) and len(data) == 1:
-                    val = next(iter(data.values()))
-                    if isinstance(val, list):
-                        return val
-                return data
-            else:
-                st.warning(f"Groq HTTP {r.status_code} : {r.text}")
-        except Exception as eg:
-            st.warning(f"Info Groq : {eg}")
+        m_txt, m_vis = get_groq_models(groq_key)
+        modele_choisi = m_vis if contents else m_txt
+        if modele_choisi:
+            try:
+                msg_content = [{"type": "text", "text": prompt}]
+                for img_item in contents:
+                    buf = BytesIO()
+                    img_item.save(buf, format="JPEG", quality=85)
+                    b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+                    msg_content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
+                    break
+                url_groq = "https://api.gr" + "oq.c" + "om/openai/v1/chat/completions"
+                r = requests.post(
+                    url_groq,
+                    headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
+                    json={"model": modele_choisi, "messages": [{"role": "user", "content": msg_content}], "response_format": {"type": "json_object"}, "temperature": 0.2},
+                    timeout=20,
+                )
+                if r.status_code == 200:
+                    txt = next(iter(r.json().get("choices", [])), {}).get("message", {}).get("content", "")
+                    data = json.loads(txt)
+                    if isinstance(data, dict) and len(data) == 1:
+                        val = next(iter(data.values()))
+                        if isinstance(val, list):
+                            return val
+                    return data
+                else:
+                    st.warning(f"Groq ({modele_choisi}) HTTP {r.status_code} : {r.text}")
+            except Exception as eg:
+                st.warning(f"Info Groq : {eg}")
 
     api_key = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
     if not api_key:
@@ -122,7 +132,6 @@ def appel_ia(contents, prompt):
                 break
     st.error(f"Détail erreur IA : {dernier_err}")
     return None
-
 def estimer_une_piece_ia(ref, nom, cat, pa_ht=0.0):
     prompt = f"""Expert tarification pièces automobiles en France. Calcule pour cette pièce :
 1) "Prix Achat HT" : prix d'achat grossiste/fournisseur Hors Taxe (HT) réaliste en euros en France (si Prix Achat actuel > 0, garde-le ou ajuste-le légèrement).
@@ -135,6 +144,7 @@ Réponds UNIQUEMENT en JSON strict : {{"Prix Achat HT": 10.0, "Prix Vente HT": 1
         pv_est = round(float(res.get("Prix Vente HT", 0) or 0), 2)
         return pa_est, pv_est
     return 0.0, 0.0
+
 def analyser_lot_ia(image_file, consigne, df_stock):
     try:
         img = Image.open(image_file)
@@ -225,7 +235,6 @@ if col_h2.button("🔄 Actualiser"):
     st.rerun()
 
 t1, t2, t3 = st.tabs(["📦 Stock & Ventes", "➕ Ajouter / Scanner", "📈 Bilan & Historique"])
-
 with t1:
     if not df_p.empty:
         qte_s = pd.to_numeric(df_p["Quantité"], errors="coerce").fillna(0)
@@ -245,7 +254,7 @@ with t1:
 
         c_act1, c_act2 = st.columns(2)
         with c_act1:
-            lbl_al = f"🙈 Masquer les alertes ({nb_alertes})" if st.session_state["show_alertes"] else f"🚨 Alertes stock ({nb_alertes})"
+            lbl_al = f"🙈 Masquer les alertes ({nb_alertes})" if st.session_state["show_alertes"] else f"🚨 Alertes & Commande ({nb_alertes})"
             if st.button(lbl_al, use_container_width=True):
                 st.session_state["show_alertes"] = not st.session_state["show_alertes"]
                 st.rerun()
@@ -257,9 +266,13 @@ with t1:
 
         if st.session_state["show_alertes"]:
             if not alertes.empty:
-                st.warning(f"⚠️ {nb_alertes} pièce(s) sous le seuil d'alerte :")
+                st.warning(f"⚠️ {nb_alertes} pièce(s) à recommander :")
+                lignes_cmd = []
                 for _, a_row in alertes.sort_values(by=["Catégorie", "Référence"]).iterrows():
+                    q_cmd = max(1, int(a_row["Alerte Min"]) - int(a_row["Quantité"]) + 1)
                     st.markdown(f"- 🔴 **[{a_row['Catégorie']}] {a_row['Référence']}** ({a_row['Désignation']}) : **{int(a_row['Quantité'])}** pcs (Seuil : {int(a_row['Alerte Min'])})")
+                    lignes_cmd.append(f"{a_row['Référence']} | {a_row['Désignation']} | Qté à commander : {q_cmd}")
+                st.text_area("📋 Liste fournisseur prête à copier :", value="\n".join(lignes_cmd), height=110)
             else:
                 st.success("✅ Aucune alerte de stock !")
             st.write("---")
@@ -270,17 +283,22 @@ with t1:
         df_aff["Référence"] = df_aff["Référence"].fillna("").astype(str)
         df_aff = df_aff.sort_values(by=["Catégorie", "Référence"], key=lambda col: col.str.lower())
 
-        col_f1, col_f2 = st.columns(2)
+        col_f1, col_f2, col_f3 = st.columns([2, 2, 1.3])
         with col_f1:
             req = st.text_input("🔍 Rechercher (Réf ou Nom) :", key="search_bar").strip().upper()
         with col_f2:
             liste_cats = ["Toutes les catégories"] + sorted(df_aff["Catégorie"].unique().tolist(), key=str.lower)
             cat_choisie = st.selectbox("📁 Catégorie :", liste_cats)
+        with col_f3:
+            st.write("")
+            uniquement_bas = st.checkbox("🚨 Stock bas uniquement")
 
         if req:
             df_aff = df_aff[df_aff["Référence"].str.upper().str.contains(req, na=False) | df_aff["Désignation"].astype(str).str.upper().str.contains(req, na=False)]
         if cat_choisie != "Toutes les catégories":
             df_aff = df_aff[df_aff["Catégorie"] == cat_choisie]
+        if uniquement_bas:
+            df_aff = df_aff[pd.to_numeric(df_aff["Quantité"], errors="coerce").fillna(0) <= pd.to_numeric(df_aff["Alerte Min"], errors="coerce").fillna(0)]
 
         st.write("---")
         cat_courante = None
@@ -330,7 +348,6 @@ with t1:
 
             if b_col2.button("🛠️", key=f"btn_{ukey}", help="Gérer / Estimer / Vendre"):
                 st.session_state[f"pop_{ukey}"] = not st.session_state[f"pop_{ukey}"]
-
             if st.session_state.get(f"pop_{ukey}", False):
                 st.write("")
                 cp1, cp2 = st.columns(2)
@@ -371,7 +388,9 @@ with t1:
                     cpa, cpv = st.columns(2)
                     e_pa = cpa.number_input("Prix Achat HT (€) :", min_value=0.0, value=float(pa_act), step=0.5, key=f"epa_{ukey}")
                     e_pv = cpv.number_input("Prix Vente HT (€) :", min_value=0.0, value=float(pv_ht), step=0.5, key=f"epv_{ukey}")
-                    st.caption(f"Équivalent Prix Vente TTC (TVA 20 %) : **{e_pv * TVA:.2f} €**")
+                    marge_u = e_pv - e_pa
+                    taux_m = (marge_u / e_pa * 100.0) if e_pa > 0 else 100.0
+                    st.caption(f"TTC (TVA 20 %) : **{e_pv * TVA:.2f} €** | Marge nette HT : **{marge_u:.2f} €** ({taux_m:.0f} %)")
                     cq, cs = st.columns(2)
                     e_qte = cq.number_input("Quantité :", min_value=0, value=int(qte_act), step=1, key=f"eq_{ukey}")
                     e_seuil = cs.number_input("Seuil alerte :", min_value=0, value=int(float(row["Alerte Min"] or 0)), step=1, key=f"es_{ukey}")
@@ -467,8 +486,8 @@ with t3:
     st.subheader("📊 Bilan Financier (Achats HT / Ventes HT & TTC)")
     if not df_v.empty:
         dvc = df_v.copy()
-        dvc["Date"] = pd.to_datetime(dvc["Date"], errors="coerce")
-        dvc["Mois"] = dvc["Date"].dt.strftime("%Y-%m")
+        dvc["Date_dt"] = pd.to_datetime(dvc["Date"], errors="coerce")
+        dvc["Mois"] = dvc["Date_dt"].dt.strftime("%Y-%m").fillna("Inconnu")
         dvm = dvc.merge(df_p[["Référence", "Prix Achat"]], on="Référence", how="left") if not df_p.empty else dvc.assign(**{"Prix Achat": 0.0})
         dvm["Prix Achat"] = pd.to_numeric(dvm["Prix Achat"], errors="coerce").fillna(0)
         dvm["Quantité"] = pd.to_numeric(dvm["Quantité"], errors="coerce").fillna(0)
@@ -491,34 +510,3 @@ with t3:
             "Achats_HT": "Coût Achats HT (€)",
             "Ventes_HT": "CA Ventes HT (€)",
             "Ventes_TTC": "CA Ventes TTC (€)",
-            "Nb": "Nb Ventes"
-        }), use_container_width=True, hide_index=True)
-
-        m1, m2, m3 = st.columns(3)
-        m1.metric("💵 CA Total HT", f"{dvm['Total Vente HT'].sum():.2f} €")
-        m2.metric("💰 CA Total TTC", f"{dvm['Total Vente TTC'].sum():.2f} €")
-        m3.metric("📈 Bénéfice Net HT", f"{(dvm['Total Vente HT'].sum() - dvm['Coût Achats HT'].sum()):.2f} €")
-
-        st.write("---")
-        for idx, row in df_v.iloc[::-1].iterrows():
-            v_ttc = float(row["Total Vente"] or 0)
-            v_ht = v_ttc / TVA
-            q_ann = float(row["Quantité"] or 0)
-            ref_ann = str(row["Référence"]).strip().upper()
-            ch1, ch2, ch3, ch4 = st.columns([1.4, 2.5, 1.8, 1.3])
-            ch1.write(str(row["Date"]))
-            ch2.write(f"{ref_ann} - {row['Désignation']} ({int(q_ann)} pcs)")
-            ch3.write(f"{v_ht:.2f} € HT / **{v_ttc:.2f} € TTC**")
-            if ch4.button("↩️ Annuler", key=f"cv_{idx}_{ref_ann}"):
-                for i, pr in df_p.iterrows():
-                    if str(pr["Référence"]).strip().upper() == ref_ann:
-                        df_p.at[i, "Quantité"] = float(pr["Quantité"] or 0.0) + q_ann
-                        break
-                save_pieces(df_p)
-                df_v_new = df_v.drop(index=idx).reset_index(drop=True)
-                save_ventes(df_v_new)
-                st.success("Vente annulée et stock remis à jour !")
-                st.rerun()
-            st.write("---")
-    else:
-        st.info("Aucune vente enregistrée.")
