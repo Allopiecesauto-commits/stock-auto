@@ -100,12 +100,13 @@ Réponds UNIQUEMENT en JSON : [{{"Référence": "REF", "Désignation": "Nom + Ma
         return []
 
 def estimer_prix_stock_ia(df_stock):
+    import time
     if df_stock.empty:
         return df_stock
     try:
         total_maj = 0
-        for start in range(0, len(df_stock), 40):
-            lot = df_stock.iloc[start:start+40]
+        for start in range(0, len(df_stock), 90):
+            lot = df_stock.iloc[start:start+90]
             liste_txt = "\n".join([f"- ID {i} | Réf {r['Référence']} : {r['Désignation']} ({r['Catégorie']})" for i, r in lot.iterrows()])
             prompt = f"""Expert pièces automobiles en France. Donne un prix de vente TTC moyen réaliste en euros en France pour chacune de ces pièces :
 {liste_txt}
@@ -118,11 +119,13 @@ Réponds UNIQUEMENT en JSON strict : [{{"id": 0, "Prix Vente": 15.0}}]"""
                     if idx_ligne in df_stock.index and pv > 0:
                         df_stock.at[idx_ligne, "Prix Vente"] = round(pv, 2)
                         total_maj += 1
+            time.sleep(2)
         save_pieces(df_stock)
         st.success(f"Tous les prix ont été recalculés ({total_maj} pièces mises à jour) !")
     except Exception as e:
         st.error(f"Erreur estimation : {e}")
     return df_stock
+
 
 if "df_p" not in st.session_state or "df_v" not in st.session_state:
     st.session_state["df_p"], st.session_state["df_v"] = load_data()
