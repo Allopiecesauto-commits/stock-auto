@@ -66,8 +66,8 @@ def appel_gemini(contents, prompt):
                     time.sleep(3)
                     continue
                 break
-     st.error(f"Détail erreur IA : {dernier_err}")
-     return None
+      st.error(f"Détail erreur IA : {dernier_err}")
+      return None
 
 
 def analyser_lot_ia(image_file, consigne, df_stock):
