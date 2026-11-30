@@ -168,9 +168,9 @@ with t1:
         with c_act2:
                 if st.button(f"✨ Réestimer TOUS les prix ({len(df_p)})", use_container_width=True):
 
-                with st.spinner("Estimation des prix moyens en France..."):
-                    st.session_state["df_p"] = estimer_prix_stock_ia(df_p)
-                    st.rerun()
+                    with st.spinner("Estimation des prix moyens en France..."):
+                        st.session_state["df_p"] = estimer_prix_stock_ia(df_p)
+                        st.rerun()
 
         if st.session_state["show_alertes"]:
             if not alertes.empty:
