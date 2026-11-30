@@ -49,7 +49,7 @@ def appel_gemini(contents, prompt):
         st.error("Clé GEMINI_API_KEY manquante dans les Secrets Streamlit.")
         return None
     client = genai.Client(api_key=api_key)
-        import time
+    import time
     dernier_err = ""
     for modele in ["gemini-3-flash-preview", "gemini-3.8-flash", "gemini-2.5-flash"]:
         for essai in range(2):
@@ -66,8 +66,8 @@ def appel_gemini(contents, prompt):
                     time.sleep(3)
                     continue
                 break
-        st.error(f"Détail erreur IA : {dernier_err}")
-        return None
+     st.error(f"Détail erreur IA : {dernier_err}")
+     return None
 
 
 def analyser_lot_ia(image_file, consigne, df_stock):
