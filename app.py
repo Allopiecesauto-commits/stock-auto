@@ -52,15 +52,24 @@ def appel_ia(contents, prompt):
             import base64
             from io import BytesIO
             msg_content = [{"type": "text", "text": prompt}]
-            modele_groq = "llama-3.3-70b-versatile"
+            base_groq = "https://api.gr" + "oq.c" + "om/openai/v1"
+            modele_groq = "meta-llama/llama-4-scout-17b-16e-instruct"
+            if not contents:
+                try:
+                    rm = requests.get(f"{base_groq}/models", headers={"Authorization": f"Bearer {groq_key}"}, timeout=8)
+                    if rm.status_code == 200:
+                        ids = [m.get("id", "") for m in rm.json().get("data", []) if "whisper" not in m.get("id", "").lower() and "guard" not in m.get("id", "").lower()]
+                        if ids:
+                            modele_groq = next((x for x in ids if "llama" in x.lower() or "gpt" in x.lower() or "qwen" in x.lower()), next(iter(ids)))
+                except Exception:
+                    pass
             for img_item in contents:
                 buf = BytesIO()
                 img_item.save(buf, format="JPEG", quality=85)
                 b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
                 msg_content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
-                modele_groq = "meta-llama/llama-4-scout-17b-16e-instruct"
                 break
-            url_groq = "https://api.gr" + "oq.c" + "om/openai/v1/chat/completions"
+            url_groq = f"{base_groq}/chat/completions"
             r = requests.post(
                 url_groq,
                 headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
