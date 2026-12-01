@@ -84,16 +84,15 @@ def appel_ia(contents, prompt):
                 msg_content = [{"type": "text", "text": prompt}]
                 for img_item in contents:
                     buf = BytesIO()
-                    img_item.save(buf, format="JPEG", quality=85)
+                    img_item.save(buf, format="JPEG", quality=92)
                     b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
                     msg_content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
-                    break
                 url_groq = "https://api.gr" + "oq.c" + "om/openai/v1/chat/completions"
                 r = requests.post(
                     url_groq,
                     headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
-                    json={"model": modele_choisi, "messages": [{"role": "user", "content": msg_content}], "response_format": {"type": "json_object"}, "temperature": 0.2},
-                    timeout=20,
+                    json={"model": modele_choisi, "messages": [{"role": "user", "content": msg_content}], "response_format": {"type": "json_object"}, "temperature": 0.1},
+                    timeout=25,
                 )
                 if r.status_code == 200:
                     txt = next(iter(r.json().get("choices", [])), {}).get("message", {}).get("content", "")
@@ -106,53 +105,42 @@ def appel_ia(contents, prompt):
             except Exception as eg:
                 st.warning(f"Info Groq : {eg}")
 
-        or_key = str(st.secrets.get("OPENROUTER_API_KEY", "")).strip()
-        if or_key and contents:
-            try:
-            msg_or = [{"type": "text", "text": prompt}]
-            for img_item in contents:
-                buf = BytesIO()
-                img_item.save(buf, format="JPEG", quality=85)
-                b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
-                msg_or.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
-                break
-            base_or = "https://open" + "ro" + "uter.a" + "i/api/v1"
-            liste_vis = ["google/gemma-3-27b-it:free", "qwen/qwen2.5-vl-72b-instruct:free", "meta-llama/llama-3.2-11b-vision-instruct:free"]
-            try:
-                rm_or = requests.get(f"{base_or}/models", timeout=8)
-                if rm_or.status_code == 200:
-                    free_vis = [
-                        m.get("id", "") for m in rm_or.json().get("data", [])
-                        if ":free" in m.get("id", "") and "image" in str(m.get("architecture", {}).get("input_modalities", []))
-                    ]
-                    for fv in free_vis:
-                        if fv not in liste_vis:
-                            liste_vis.append(fv)
-            except Exception:
-                pass
-            dernier_or = ""
-            for mod_or in liste_vis:
-                ro = requests.post(
-                    f"{base_or}/chat/completions",
-                    headers={"Authorization": f"Bearer {or_key}", "Content-Type": "application/json"},
-                    json={"model": mod_or, "messages": [{"role": "user", "content": msg_or}], "temperature": 0.2},
-                    timeout=25,
-                )
-                if ro.status_code == 200:
-                    txt = next(iter(ro.json().get("choices", [])), {}).get("message", {}).get("content", "")
-                    txt = txt.replace("```json", "").replace("```", "").strip()
-                    data = json.loads(txt)
-                    if isinstance(data, dict) and len(data) == 1:
-                        val = next(iter(data.values()))
-                        if isinstance(val, list):
-                            return val
-                    return data
-                dernier_or = f"{mod_or} ({ro.status_code})"
-            st.warning(f"OpenRouter saturé temporairement : {dernier_or}")
-        except Exception as eo:
-            st.warning(f"Info OpenRouter : {eo}")
+    or_key = str(st.secrets.get("OPENROUTER_API_KEY", "")).strip()
+    if or_key and contents:
+        msg_or = [{"type": "text", "text": prompt}]
+        for img_item in contents:
+            buf = BytesIO()
+            img_item.save(buf, format="JPEG", quality=92)
+            b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+            msg_or.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
+        base_or = "https://open" + "ro" + "uter.a" + "i/api/v1"
+        liste_vis = ["qwen/qwen2.5-vl-72b-instruct:free", "google/gemma-3-27b-it:free", "meta-llama/llama-3.2-11b-vision-instruct:free"]
+        rm_or = requests.get(f"{base_or}/models", timeout=8)
+        if rm_or.status_code == 200:
+            for m in rm_or.json().get("data", []):
+                mid = m.get("id", "")
+                if ":free" in mid and "image" in str(m.get("architecture", {}).get("input_modalities", [])) and mid not in liste_vis:
+                    liste_vis.append(mid)
+        dernier_or = ""
+        for mod_or in liste_vis:
+            ro = requests.post(
+                f"{base_or}/chat/completions",
+                headers={"Authorization": f"Bearer {or_key}", "Content-Type": "application/json"},
+                json={"model": mod_or, "messages": [{"role": "user", "content": msg_or}], "temperature": 0.1},
+                timeout=30,
+            )
+            if ro.status_code == 200:
+                txt = next(iter(ro.json().get("choices", [])), {}).get("message", {}).get("content", "")
+                txt = txt.replace("```json", "").replace("```", "").strip()
+                data = json.loads(txt)
+                if isinstance(data, dict) and len(data) == 1:
+                    val = next(iter(data.values()))
+                    if isinstance(val, list):
+                        return val
+                return data
+            dernier_or = f"{mod_or} ({ro.status_code})"
+        st.warning(f"OpenRouter saturé temporairement : {dernier_or}")
 
-    
     api_key = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
     if not api_key:
         st.error("Clé GROQ_API_KEY, OPENROUTER_API_KEY ou GEMINI_API_KEY manquante.")
@@ -189,22 +177,28 @@ Réponds UNIQUEMENT en JSON strict : {{"Prix Achat HT": 10.0, "Prix Vente HT": 1
         return pa_est, pv_est
     return 0.0, 0.0
 
-def analyser_lot_ia(image_file, consigne, df_stock):
+def analyser_lot_ia(image_files, consigne, df_stock):
     try:
-        img = Image.open(image_file)
-        img.thumbnail((768, 768))
+        imgs = []
+        for f in image_files:
+            img = Image.open(f).convert("RGB")
+            img.thumbnail((1280, 1280))
+            imgs.append(img)
         refs_ex = ""
         if not df_stock.empty:
             lignes = [f"{r['Référence']} ({r['Désignation']} - PA:{r['Prix Achat']}€ - PV HT:{r['Prix Vente']}€)" for _, r in df_stock.head(150).iterrows()]
             refs_ex = "Stock existant : " + ", ".join(lignes)
 
-        prompt = f"""Magasinier expert pièces auto en France. Analyse cette photo (1 ou plusieurs pièces).
-Consigne : "{consigne if consigne else 'Garde les références visibles ou associe aux équivalents en stock.'}"
+        prompt = f"""Magasinier expert pièces auto en France. Analyse avec une extrême précision cette ou ces photos (1 ou plusieurs pièces).
+Consigne : "{consigne if consigne else 'Lis EXACTEMENT chaque référence imprimée sur les boîtes/pièces sans inventer.'}"
 {refs_ex}
-Règles : Identifie CHAQUE référence, compte la quantité exacte, applique l'équivalence demandée (ex: Knecht, Mann, Bosch, Valeo) et estime un "Prix Achat" grossiste HT réaliste ainsi qu'un "Prix Vente" HT compétitif en France qui garantit un bon bénéfice sans être trop cher pour le client (ou reprends nos prix si > 0).
+Règles strictes anti-erreur :
+1) Lis D'ABORD caractère par caractère la référence exacte inscrite sur l'étiquette ou la pièce. Ne devine jamais si c'est illisible.
+2) Applique l'équivalence demandée dans la consigne (ex: Knecht, Mann, Bosch, Valeo) UNIQUEMENT si elle est certaine à 100%, sinon garde la référence exacte lue.
+3) Compte la quantité exacte visible et estime un "Prix Achat" grossiste HT réaliste ainsi qu'un "Prix Vente" HT compétitif en France (ou reprends nos prix si déjà en stock).
 Réponds UNIQUEMENT en JSON au format : {{"pieces": [{{"Référence": "REF", "Désignation": "Nom + Marque", "Catégorie": "Catégorie", "Prix Achat": 10.0, "Prix Vente": 15.0, "Quantité": 1, "Alerte Min": 1}}]}}"""
 
-        res = appel_ia([img], prompt)
+        res = appel_ia(imgs, prompt)
         if not res:
             return []
         liste = res.get("pieces", res) if isinstance(res, dict) else res
@@ -461,23 +455,23 @@ with t1:
         st.info("Aucun article dans le stock.")
 
 with t2:
-    st.subheader("📸 Scanner le stock (prix calculés en HT)")
-    img_in = st.file_uploader("📷 Appuyez sur Upload puis choisissez Appareil photo ou Galerie", type=["jpg", "jpeg", "png", "webp"])
-    consigne = st.text_input("Consigne IA (optionnel) :", placeholder="Ex : Mets toutes les références en Knecht / Valeo...")
+    st.subheader("📸 Scanner le stock HD (1 ou plusieurs photos, prix HT)")
+    imgs_in = st.file_uploader("📷 Sélectionnez 1 ou plusieurs photos (Appareil photo ou Galerie)", type=["jpg", "jpeg", "png", "webp"], accept_multiple_files=True)
+    consigne = st.text_input("Consigne IA (optionnel) :", placeholder="Ex : Lis les références exactes, ou convertis en Knecht...")
 
     if st.button("✨ Analyser et compter", type="secondary"):
-        if img_in is not None:
-            with st.spinner("Analyse rapide en cours..."):
-                det = analyser_lot_ia(img_in, consigne, df_p)
+        if imgs_in:
+            with st.spinner("Lecture haute précision en cours..."):
+                det = analyser_lot_ia(imgs_in, consigne, df_p)
                 if det:
                     dfd = pd.DataFrame(det)
                     for col in df_p.columns:
                         if col not in dfd.columns:
                             dfd[col] = 0.0 if col in ["Prix Achat", "Prix Vente", "Quantité", "Alerte Min"] else ""
                     st.session_state["lot_ia"] = dfd[df_p.columns]
-                    st.success(f"{len(dfd)} référence(s) détectée(s) ! (Prix indiqués en HT)")
+                    st.success(f"{len(dfd)} référence(s) détectée(s) ! Vérifiez le tableau ci-dessous avant d'enregistrer.")
         else:
-            st.warning("Veuillez d'abord importer ou prendre une photo.")
+            st.warning("Veuillez d'abord importer ou prendre au moins une photo.")
 
     if not st.session_state["lot_ia"].empty:
         st.markdown("### ✏️ Vérifier le lot détecté (Prix HT)")
@@ -552,41 +546,3 @@ with t3:
 
         st.dataframe(bm.sort_values(by="Mois", ascending=False).rename(columns={
             "Achats_HT": "Coût Achats HT (€)",
-            "Ventes_HT": "CA Ventes HT (€)",
-            "Ventes_TTC": "CA Ventes TTC (€)",
-            "Nb": "Nb Ventes"
-        }), use_container_width=True, hide_index=True)
-
-        m1, m2, m3 = st.columns(3)
-        m1.metric("💵 CA Total HT", f"{dvm['Total Vente HT'].sum():.2f} €")
-        m2.metric("💰 CA Total TTC", f"{dvm['Total Vente TTC'].sum():.2f} €")
-        m3.metric("📈 Bénéfice Net HT", f"{(dvm['Total Vente HT'].sum() - dvm['Coût Achats HT'].sum()):.2f} €")
-
-        st.write("---")
-        mois_dispos = ["Tous les mois"] + sorted(dvc["Mois"].unique().tolist(), reverse=True)
-        mois_filtre = st.selectbox("📅 Filtrer l'historique par mois :", mois_dispos)
-        df_hist = dvc if mois_filtre == "Tous les mois" else dvc[dvc["Mois"] == mois_filtre]
-
-        for idx, row in df_hist.iloc[::-1].iterrows():
-            v_ttc = float(row["Total Vente"] or 0)
-            v_ht = v_ttc / TVA
-            q_ann = float(row["Quantité"] or 0)
-            ref_ann = str(row["Référence"]).strip().upper()
-            ch1, ch2, ch3, ch4 = st.columns([1.4, 2.5, 1.8, 1.3])
-            ch1.write(str(row["Date"]))
-            ch2.write(f"{ref_ann} - {row['Désignation']} ({int(q_ann)} pcs)")
-            ch3.write(f"{v_ht:.2f} € HT / **{v_ttc:.2f} € TTC**")
-            if ch4.button("↩️ Annuler", key=f"cv_{idx}_{ref_ann}"):
-                for i, pr in df_p.iterrows():
-                    if str(pr["Référence"]).strip().upper() == ref_ann:
-                        df_p.at[i, "Quantité"] = float(pr["Quantité"] or 0.0) + q_ann
-                        break
-                save_pieces(df_p)
-                df_v_new = df_v.drop(index=idx).reset_index(drop=True)
-                save_ventes(df_v_new)
-                st.success("Vente annulée et stock remis à jour !")
-                st.rerun()
-            st.write("---")
-    else:
-        st.info("Aucune vente enregistrée.")
-        
