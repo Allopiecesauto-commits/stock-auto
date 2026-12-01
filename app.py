@@ -455,14 +455,18 @@ with t1:
         st.info("Aucun article dans le stock.")
 
 with t2:
-    st.subheader("📸 Scanner le stock HD (1 ou plusieurs photos, prix HT)")
-    imgs_in = st.file_uploader("📷 Sélectionnez 1 ou plusieurs photos (Appareil photo ou Galerie)", type=["jpg", "jpeg", "png", "webp"], accept_multiple_files=True)
+    st.subheader("📸 Scanner le stock HD (prix calculés en HT)")
+    mode_photo = st.radio("Source de la photo :", ["🖼️ Galerie / Fichiers", "📷 Appareil photo direct"], horizontal=True)
+    if mode_photo == "📷 Appareil photo direct":
+        img_in = st.camera_input("Prendre une photo de la pièce")
+    else:
+        img_in = st.file_uploader("Choisir une photo dans la galerie")
     consigne = st.text_input("Consigne IA (optionnel) :", placeholder="Ex : Lis les références exactes, ou convertis en Knecht...")
 
     if st.button("✨ Analyser et compter", type="secondary"):
-        if imgs_in:
+        if img_in is not None:
             with st.spinner("Lecture haute précision en cours..."):
-                det = analyser_lot_ia(imgs_in, consigne, df_p)
+                det = analyser_lot_ia([img_in], consigne, df_p)
                 if det:
                     dfd = pd.DataFrame(det)
                     for col in df_p.columns:
@@ -471,7 +475,8 @@ with t2:
                     st.session_state["lot_ia"] = dfd[df_p.columns]
                     st.success(f"{len(dfd)} référence(s) détectée(s) ! Vérifiez le tableau ci-dessous avant d'enregistrer.")
         else:
-            st.warning("Veuillez d'abord importer ou prendre au moins une photo.")
+            st.warning("Veuillez d'abord importer ou prendre une photo.")
+    
 
     if not st.session_state["lot_ia"].empty:
         st.markdown("### ✏️ Vérifier le lot détecté (Prix HT)")
