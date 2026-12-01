@@ -108,7 +108,7 @@ def appel_ia(contents, prompt):
 
         or_key = str(st.secrets.get("OPENROUTER_API_KEY", "")).strip()
         if or_key and contents:
-        try:
+            try:
             msg_or = [{"type": "text", "text": prompt}]
             for img_item in contents:
                 buf = BytesIO()
